@@ -9,6 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Environment and local config
 .env
+.python-version
 
+# IDE
 .idea/
