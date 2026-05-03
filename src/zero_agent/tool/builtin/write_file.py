@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from zero_agent.tool.base import BaseTool
+from zero_agent.tool.builtin._file_tool import FileToolMixin
 
 
-class WriteFileTool(BaseTool):
+class WriteFileTool(FileToolMixin):
     """Write content to a file safely within the working directory.
 
     Security features:
@@ -13,6 +13,7 @@ class WriteFileTool(BaseTool):
     - Prevents directory traversal (path must be within working directory)
     - Limits write size to prevent disk abuse
     - Auto-creates parent directories when needed
+    - Atomic writes to prevent file corruption on crash
     """
 
     name = "write_file"
@@ -41,14 +42,6 @@ class WriteFileTool(BaseTool):
         "required": ["path", "content"],
     }
 
-    DEFAULT_SIZE_LIMIT = 1024 * 1024  # 1MB
-
-    def __init__(self, working_dir: str | None = None) -> None:
-        if working_dir is not None:
-            self._working_dir = Path(working_dir).resolve()
-        else:
-            self._working_dir = Path.cwd().resolve()
-
     async def execute(
         self,
         *,
@@ -59,35 +52,29 @@ class WriteFileTool(BaseTool):
     ) -> str:
         size_limit = max_size if max_size is not None else self.DEFAULT_SIZE_LIMIT
 
+        try:
+            abs_path = self._resolve_safe_path(path)
+        except ValueError as exc:
+            return f"Error: {exc}"
+
         if mode not in ("overwrite", "append"):
             return f"Error: Invalid mode '{mode}', must be 'overwrite' or 'append'"
 
+        if abs_path.exists() and abs_path.is_dir():
+            return f"Error: Path is a directory, not a file: {path}"
+
+        content_bytes = content.encode("utf-8")
+        if len(content_bytes) > size_limit:
+            return f"Error: Content too large (exceeds {size_limit} bytes limit)"
+
+        abs_path.parent.mkdir(parents=True, exist_ok=True)
+
         try:
-            input_path = Path(path)
-            if input_path.is_absolute():
-                abs_path = input_path.resolve()
+            if mode == "overwrite":
+                self._atomic_write(abs_path, content)
             else:
-                abs_path = (self._working_dir / input_path).resolve()
-
-            if not abs_path.is_relative_to(self._working_dir):
-                return (
-                    f"Error: Access denied - path '{path}' resolves to "
-                    f"'{abs_path}' which is outside working directory "
-                    f"'{self._working_dir}'"
-                )
-
-            if abs_path.exists() and abs_path.is_dir():
-                return f"Error: Path is a directory, not a file: {path}"
-
-            content_bytes = content.encode("utf-8")
-            if len(content_bytes) > size_limit:
-                return f"Error: Content too large (exceeds {size_limit} bytes limit)"
-
-            abs_path.parent.mkdir(parents=True, exist_ok=True)
-
-            write_mode = "w" if mode == "overwrite" else "a"
-            with open(abs_path, write_mode, encoding="utf-8") as f:
-                f.write(content)
+                with open(abs_path, "a", encoding="utf-8") as f:
+                    f.write(content)
 
             return f"Successfully wrote {len(content_bytes)} bytes to {path}"
 

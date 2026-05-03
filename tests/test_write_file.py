@@ -64,7 +64,7 @@ class TestWriteFileTool:
     async def test_blocks_directory_traversal(self, write_tool, temp_dir):
         result = await write_tool.execute(path="../outside.txt", content="Secret")
         assert "Error: Access denied" in result
-        assert "outside working directory" in result
+        assert "outside the allowed directory" in result
 
     @pytest.mark.asyncio
     async def test_blocks_deep_traversal(self, write_tool):

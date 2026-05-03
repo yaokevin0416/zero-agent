@@ -50,7 +50,7 @@ class TestReadFileTool:
         try:
             result = await read_tool.execute(path="../outside.txt")
             assert "Error: Access denied" in result
-            assert "outside working directory" in result
+            assert "outside the allowed directory" in result
         finally:
             outside_file.unlink()
 
