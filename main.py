@@ -108,7 +108,7 @@ async def main() -> None:
     agent = ReActAgent(llm=llm, tools=tools, hooks=hooks, skill_registry=skill)
     result = await agent.run("生成一个二叉树前序遍历的 python 代码文件，然后审核代码，最后根据审核结果修改代码")
     print(result)
-    result = await agent.run("使用 subagent 探索当前项目的功能")
+    result = await agent.run("使用 'task' 工具创建子智能体，让它探索当前项目的所有功能，列出所有可用的模块和类，最后生成一份功能清单报告")
     print(result)
 
 

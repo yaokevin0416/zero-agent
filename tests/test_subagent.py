@@ -74,7 +74,7 @@ class TestSubagentTool:
             name="custom",
             description="Math subagent",
             system_prompt=_system_prompt,
-            tool_names=["calculator"],
+            allowed_tools=["calculator"],
         ))
         subagent = SubagentTool(llm=llm, subagents=registry)
         subagent._inject_context(llm, None, parent_tools)
@@ -103,7 +103,7 @@ class TestSubagentTool:
             name="bounded",
             description="Bounded subagent",
             system_prompt=_system_prompt,
-            tool_names=["calculator"],
+            allowed_tools=["calculator"],
             max_iterations=2,
         ))
         subagent = SubagentTool(llm=llm, subagents=registry)
@@ -269,7 +269,7 @@ class TestSubagentRecursionPrevention:
             name="recursive",
             description="Recursive subagent",
             system_prompt=_system_prompt,
-            tool_names=["task"],
+            allowed_tools=["task"],
         ))
         subagent = SubagentTool(llm=sub_llm, subagents=registry)
         subagent._inject_context(sub_llm, None, parent_tools)
@@ -378,6 +378,16 @@ class TestSubagentToolCustomRegistry:
         assert len(registry) == 1
         assert "general" not in registry
         assert "explore" not in registry
+
+    def test_allowed_tools_rejects_non_strings(self) -> None:
+        """allowed_tools must contain only strings."""
+        with pytest.raises(TypeError, match="allowed_tools must contain only strings"):
+            Subagent(
+                name="bad",
+                description="Bad subagent",
+                system_prompt="...",
+                allowed_tools=["ok", 123],
+            )
 
 
 class TestSubagentSystemPrompt:

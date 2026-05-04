@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
+
 from zero_agent.llm.types import ToolDefinition
 from zero_agent.tool.base import BaseTool
 
@@ -40,6 +42,6 @@ class ToolRegistry:
     def __len__(self) -> int:
         return len(self._tools)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[BaseTool]:
         return iter(self._tools.values())
 

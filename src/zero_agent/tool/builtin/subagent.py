@@ -18,7 +18,7 @@ class Subagent:
     and iteration limit for a specific sub-agent persona (e.g. "general",
     "explore").
 
-    The ``tool_names`` field declares which tools from the parent agent's
+    The ``allowed_tools`` field declares which tools from the parent agent's
     :class:`ToolRegistry` are available to the sub-agent.  The actual tool
     instances are resolved at execution time by filtering the parent's
     registry by name.
@@ -27,8 +27,12 @@ class Subagent:
     name: str
     description: str
     system_prompt: str
-    tool_names: list[str] = field(default_factory=list)
+    allowed_tools: list[str] = field(default_factory=list)
     max_iterations: int | None = None
+
+    def __post_init__(self) -> None:
+        if not all(isinstance(n, str) for n in self.allowed_tools):
+            raise TypeError("allowed_tools must contain only strings")
 
 
 GENERAL_SUBAGENT = Subagent(
@@ -38,7 +42,7 @@ GENERAL_SUBAGENT = Subagent(
         "You are a sub-agent. Complete the assigned task and return the final result directly. "
         "Do not engage in conversation or ask follow-up questions."
     ),
-    tool_names=["calculator", "bash", "read_file", "write_file", "edit_file", "todowrite"],
+    allowed_tools=["calculator", "bash", "read_file", "write_file", "edit_file", "todowrite"],
 )
 
 EXPLORE_SUBAGENT = Subagent(
@@ -48,7 +52,7 @@ EXPLORE_SUBAGENT = Subagent(
         "You are an exploration sub-agent specialized in searching and reading codebases. "
         "Search through files, read code, and return your findings. Do not modify any files."
     ),
-    tool_names=["bash", "read_file"],
+    allowed_tools=["bash", "read_file"],
 )
 
 class SubagentRegistry:
@@ -179,8 +183,8 @@ class SubagentTool(BaseTool):
 
         # Build sub-agent toolset by filtering parent's tools by allowed names.
         sub_tools = ToolRegistry()
-        if self._parent_tools is not None and sub.tool_names:
-            for name in sub.tool_names:
+        if self._parent_tools is not None and sub.allowed_tools:
+            for name in sub.allowed_tools:
                 try:
                     tool = self._parent_tools.get(name)
                 except KeyError:
