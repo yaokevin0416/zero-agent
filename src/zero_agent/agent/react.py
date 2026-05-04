@@ -22,6 +22,8 @@ from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.memory.base import BaseMemory
 from zero_agent.memory.conversation import ConversationMemory
+from zero_agent.skill.registry import SkillRegistry
+from zero_agent.skill.tool import SkillTool
 from zero_agent.tool.registry import ToolRegistry
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class ReActAgent(BaseAgent):
         system_prompt: str | None = None,
         max_iterations: int | None = None,
         hooks: HookRegistry | None = None,
+        skill_registry: SkillRegistry | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools or ToolRegistry()
@@ -60,6 +63,11 @@ class ReActAgent(BaseAgent):
             )
         working_dir = settings.working_dir
         self.system_prompt += f"\n\nCurrent working directory: {working_dir}"
+        if skill_registry is not None and len(skill_registry) > 0:
+            index = skill_registry.get_index()
+            if index:
+                self.system_prompt += f"\n\n{index}"
+            self.tools.register(SkillTool(skill_registry))
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hooks = hooks
 

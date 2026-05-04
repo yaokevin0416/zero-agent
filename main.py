@@ -12,7 +12,7 @@ from zero_agent import (
     ReadFileTool,
     TodoWriteTool,
     ToolRegistry,
-    WriteFileTool,
+    WriteFileTool, SkillRegistry,
 )
 from zero_agent.hooks.types import (
     AgentEndContext,
@@ -100,8 +100,9 @@ async def main() -> None:
     tools.register(WriteFileTool())
 
     hooks = _make_hooks()
+    skill = SkillRegistry()
 
-    agent = ReActAgent(llm=llm, tools=tools, hooks=hooks)
+    agent = ReActAgent(llm=llm, tools=tools, hooks=hooks, skill_registry=skill)
     result = await agent.run("生成一个二叉树前序遍历的 python 代码文件，然后审核代码，最后根据审核结果修改代码")
     print(result)
 

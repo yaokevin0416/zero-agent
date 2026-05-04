@@ -32,5 +32,9 @@ class Settings:
     def working_dir(self) -> str:
         return os.getenv("WORKING_DIR", os.getcwd())
 
+    @property
+    def skill_dirs(self) -> str | None:
+        return os.getenv("SKILL_DIRS")
+
 
 settings = Settings()

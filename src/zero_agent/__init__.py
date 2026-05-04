@@ -16,6 +16,7 @@ from zero_agent.hooks import (
 )
 from zero_agent.llm import BaseLLM, OpenAILLM, LLMResponse, Message, ToolCall, ToolDefinition, Usage
 from zero_agent.memory import BaseMemory, ConversationMemory
+from zero_agent.skill import Skill, SkillLoader, SkillRegistry, SkillTool
 from zero_agent.tool import BaseTool, ToolRegistry
 from zero_agent.tool.builtin import (
     BashTool,
@@ -64,4 +65,9 @@ __all__ = [
     "ReadFileTool",
     "TodoWriteTool",
     "WriteFileTool",
+    # Skill
+    "Skill",
+    "SkillLoader",
+    "SkillRegistry",
+    "SkillTool",
 ]
