@@ -49,30 +49,44 @@ class ReActAgent(BaseAgent):
         hooks: HookRegistry | None = None,
         skill_registry: SkillRegistry | None = None,
     ) -> None:
+        # --- core fields -------------------------------------------------
         self.llm = llm
         self.tools = tools or ToolRegistry()
         self.memory = memory if memory is not None else ConversationMemory()
-        self.system_prompt = system_prompt or (
+        self._hooks = hooks
+        self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
+
+        # --- system prompt -----------------------------------------------
+        self.system_prompt = self._build_system_prompt(system_prompt)
+
+        # --- extensions --------------------------------------------------
+        self._setup_skills(skill_registry)
+        self._setup_subagent_tool()
+
+    # ------------------------------------------------------------------
+    # Internal helpers — setup
+    # ------------------------------------------------------------------
+
+    def _build_system_prompt(self, custom_prompt: str | None) -> str:
+        prompt = custom_prompt or (
             "You are a helpful assistant. "
             "When you need to use a tool, call it. "
             "When you have the final answer, respond directly."
         )
-        if not system_prompt and "todowrite" in self.tools:
-            self.system_prompt += (
-                "\n\nUse the todowrite tool to plan and track progress on complex tasks."
-            )
-        working_dir = settings.working_dir
-        self.system_prompt += f"\n\nCurrent working directory: {working_dir}"
-        if skill_registry is not None and len(skill_registry) > 0:
-            index = skill_registry.get_index()
-            if index:
-                self.system_prompt += f"\n\n{index}"
-            self.tools.register(SkillTool(skill_registry))
-        self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
-        self._hooks = hooks
+        if not custom_prompt and "todowrite" in self.tools:
+            prompt += "\n\nUse the todowrite tool to plan and track progress on complex tasks."
+        prompt += f"\n\nCurrent working directory: {settings.working_dir}"
+        return prompt
 
-        # Auto-inject parent LLM, hooks, and tools into SubagentTool instances,
-        # and add available subagent types to the system prompt.
+    def _setup_skills(self, skill_registry: SkillRegistry | None) -> None:
+        if skill_registry is None or len(skill_registry) == 0:
+            return
+        index = skill_registry.get_index()
+        if index:
+            self.system_prompt += f"\n\n{index}"
+        self.tools.register(SkillTool(skill_registry))
+
+    def _setup_subagent_tool(self) -> None:
         from zero_agent.tool.builtin.subagent import SubagentTool
 
         for tool in self.tools:
@@ -85,7 +99,7 @@ class ReActAgent(BaseAgent):
                 break
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # Internal helpers — loop
     # ------------------------------------------------------------------
 
     async def _build_messages(self, user_input: str) -> list[Message]:
