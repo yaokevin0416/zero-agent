@@ -58,6 +58,8 @@ class ReActAgent(BaseAgent):
             self.system_prompt += (
                 "\n\nUse the todowrite tool to plan and track progress on complex tasks."
             )
+        working_dir = settings.working_dir
+        self.system_prompt += f"\n\nCurrent working directory: {working_dir}"
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hooks = hooks
 

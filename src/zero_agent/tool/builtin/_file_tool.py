@@ -4,6 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from zero_agent.config import settings
 from zero_agent.tool.base import BaseTool
 
 
@@ -20,7 +21,7 @@ class FileToolMixin(BaseTool):
         if working_dir is not None:
             self._working_dir = Path(working_dir).resolve()
         else:
-            self._working_dir = Path.cwd().resolve()
+            self._working_dir = Path(settings.working_dir).resolve()
 
     def _resolve_safe_path(self, path: str) -> Path:
         """Resolve and validate that path is within the working directory.

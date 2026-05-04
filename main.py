@@ -102,7 +102,7 @@ async def main() -> None:
     hooks = _make_hooks()
 
     agent = ReActAgent(llm=llm, tools=tools, hooks=hooks)
-    result = await agent.run("生成一个二叉树前序遍历的 python 代码文件，然后审核代码，最后根据审核结果修改代码，要求使用 todowrite 工具")
+    result = await agent.run("生成一个二叉树前序遍历的 python 代码文件，然后审核代码，最后根据审核结果修改代码")
     print(result)
 
 

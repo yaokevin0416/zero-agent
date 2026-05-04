@@ -6,6 +6,7 @@ import re
 import signal
 from pathlib import Path
 
+from zero_agent.config import settings
 from zero_agent.tool.base import BaseTool
 
 _DANGEROUS_PATTERNS: list[str] = [
@@ -65,7 +66,7 @@ class BashTool(BaseTool):
         if working_dir is not None:
             self._working_dir = Path(working_dir).resolve()
         else:
-            self._working_dir = Path.cwd().resolve()
+            self._working_dir = Path(settings.working_dir).resolve()
 
     async def execute(
         self, *, command: str, timeout: int | None = None

@@ -28,5 +28,9 @@ class Settings:
     def max_iterations(self) -> int:
         return int(os.getenv("MAX_ITERATIONS", "10"))
 
+    @property
+    def working_dir(self) -> str:
+        return os.getenv("WORKING_DIR", os.getcwd())
+
 
 settings = Settings()
