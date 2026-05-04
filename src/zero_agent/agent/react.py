@@ -71,6 +71,19 @@ class ReActAgent(BaseAgent):
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hooks = hooks
 
+        # Auto-inject parent LLM, hooks, and tools into SubagentTool instances,
+        # and add available subagent types to the system prompt.
+        from zero_agent.tool.builtin.subagent import SubagentTool
+
+        for tool in self.tools:
+            if isinstance(tool, SubagentTool):
+                tool._inject_context(self.llm, self._hooks, self.tools)
+                index = tool.get_index()
+                if index:
+                    self.system_prompt += f"\n\n{index}"
+                    self.system_prompt += "\nUse the 'task' tool with 'subagent_type' to delegate to a sub-agent."
+                break
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------

@@ -24,6 +24,9 @@ from zero_agent.tool.builtin import (
     EditFileTool,
     FileToolMixin,
     ReadFileTool,
+    Subagent,
+    SubagentRegistry,
+    SubagentTool,
     TodoWriteTool,
     WriteFileTool,
 )
@@ -63,6 +66,9 @@ __all__ = [
     "EditFileTool",
     "FileToolMixin",
     "ReadFileTool",
+    "Subagent",
+    "SubagentRegistry",
+    "SubagentTool",
     "TodoWriteTool",
     "WriteFileTool",
     # Skill
