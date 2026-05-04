@@ -17,6 +17,7 @@ class Message:
     content: str = ""
     tool_calls: list[ToolCall] | None = None
     tool_call_id: str | None = None
+    reasoning_content: str | None = None
 
 
 @dataclass
@@ -39,3 +40,4 @@ class LLMResponse:
     tool_calls: list[ToolCall] | None = None
     finish_reason: str = ""
     usage: Usage | None = None
+    reasoning_content: str | None = None

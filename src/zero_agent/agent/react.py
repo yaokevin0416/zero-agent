@@ -209,6 +209,7 @@ class ReActAgent(BaseAgent):
                 assistant_msg = Message(
                     role="assistant",
                     content=response.content or "",
+                    reasoning_content=response.reasoning_content,
                 )
                 messages.append(assistant_msg)
                 await self._persist_messages(messages[1:])  # skip system prompt
@@ -224,6 +225,7 @@ class ReActAgent(BaseAgent):
                 role="assistant",
                 content=response.content or "",
                 tool_calls=response.tool_calls,
+                reasoning_content=response.reasoning_content,
             )
             messages.append(assistant_msg)
 
@@ -277,6 +279,7 @@ class ReActAgent(BaseAgent):
                 assistant_msg = Message(
                     role="assistant",
                     content=response.content or "",
+                    reasoning_content=response.reasoning_content,
                 )
                 messages.append(assistant_msg)
                 await self._persist_messages(messages[1:])
@@ -290,6 +293,7 @@ class ReActAgent(BaseAgent):
                 role="assistant",
                 content=response.content or "",
                 tool_calls=response.tool_calls,
+                reasoning_content=response.reasoning_content,
             )
             messages.append(assistant_msg)
 

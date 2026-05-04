@@ -61,6 +61,8 @@ class OpenAILLM(BaseLLM):
                 ]
             if msg.tool_call_id is not None:
                 d["tool_call_id"] = msg.tool_call_id
+            if msg.reasoning_content is not None:
+                d["reasoning_content"] = msg.reasoning_content
             result.append(d)
         return result
 
@@ -103,11 +105,13 @@ class OpenAILLM(BaseLLM):
                 completion_tokens=resp.usage.completion_tokens,
                 total_tokens=resp.usage.total_tokens,
             )
+        reasoning_content = getattr(choice.message, "reasoning_content", None) or None
         return LLMResponse(
             content=content,
             tool_calls=tool_calls,
             finish_reason=choice.finish_reason,
             usage=usage,
+            reasoning_content=reasoning_content,
         )
 
     # ------------------------------------------------------------------
