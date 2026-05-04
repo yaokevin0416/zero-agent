@@ -54,6 +54,10 @@ class ReActAgent(BaseAgent):
             "When you need to use a tool, call it. "
             "When you have the final answer, respond directly."
         )
+        if not system_prompt and "todowrite" in self.tools:
+            self.system_prompt += (
+                "\n\nUse the todowrite tool to plan and track progress on complex tasks."
+            )
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hooks = hooks
 
