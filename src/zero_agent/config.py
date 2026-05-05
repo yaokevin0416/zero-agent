@@ -36,5 +36,9 @@ class Settings:
     def skill_dirs(self) -> str | None:
         return os.getenv("SKILL_DIRS")
 
+    @property
+    def agent_dirs(self) -> str | None:
+        return os.getenv("AGENT_DIRS")
+
 
 settings = Settings()

@@ -106,13 +106,12 @@ async def main() -> None:
     skill = SkillRegistry()
 
     agent = ReActAgent(llm=llm, tools=tools, hooks=hooks, skill_registry=skill)
-    result = await agent.run(
+    await agent.run(
         "请完成以下任务:\n"
         "1. 用一个子 agent 探索当前项目的目录结构，列出 src/ 下所有模块\n"
         "2. 根据探索结果，生成一个 README.md 文件，描述项目结构\n"
         "提示: 使用 task 工具启动子 agent,subagent_type 可选 general 或 explore"
     )
-    print(result)
 
 
 if __name__ == "__main__":

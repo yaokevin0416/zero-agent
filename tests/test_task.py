@@ -1,13 +1,36 @@
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+
 import pytest
 
-from zero_agent.agent.subagent import BUILTIN_SUBAGENTS, SubAgent
 from zero_agent.agent.task import TaskTool
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.tool.base import BaseTool
 from zero_agent.tool.registry import ToolRegistry
+
+
+def _write_agent(
+    dir_path: Path,
+    name: str,
+    description: str,
+    body: str = "",
+    tools: list[str] | None = None,
+) -> Path:
+    dir_path.mkdir(parents=True, exist_ok=True)
+    lines = [f"---", f"name: {name}", f"description: {description}"]
+    if tools is not None:
+        lines.append("tools:")
+        for t in tools:
+            lines.append(f"  - {t}")
+    lines.append("---")
+    if body:
+        lines.append(body)
+    file_path = dir_path / f"{name}.md"
+    file_path.write_text("\n".join(lines), encoding="utf-8")
+    return file_path
 
 
 class MockLLM(BaseLLM):
@@ -54,220 +77,152 @@ class TestTaskTool:
     @pytest.mark.asyncio
     async def test_unknown_subagent_type(self) -> None:
         """Execute raises when subagent_type is unknown."""
-        tools = ToolRegistry()
-        llm = MockLLM([])
-        task_tool = TaskTool(llm=llm, tool_registry=tools, subagents={})
-
-        result = await task_tool.execute(
-            description="test",
-            prompt="do something",
-            subagent_type="nonexistent",
-        )
-        assert "Unknown agent type" in result
+        with tempfile.TemporaryDirectory() as tmpdir:
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
+            result = await task_tool.execute(
+                description="test",
+                prompt="do something",
+                subagent_type="nonexistent",
+            )
+            assert "Unknown agent type" in result
 
     @pytest.mark.asyncio
     async def test_filter_tools_restricted(self) -> None:
         """Subagent with restricted tools only gets specified tools."""
-        full_registry = ToolRegistry()
-        echo_tool = EchoTool()
-        full_registry.register(echo_tool)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "test_agent", "Test agent", tools=["echo"])
 
-        subagents = {
-            "test_agent": SubAgent(
-                name="test_agent",
-                description="Test agent",
-                tools={"echo"},
-            ),
-        }
+            full_registry = ToolRegistry()
+            full_registry.register(EchoTool())
 
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=full_registry, agent_dirs=[tmpdir])
 
-        config = subagents["test_agent"]
-        filtered = task_tool._filter_tools(config)
-        assert "echo" in filtered
-        assert "nonexistent" not in filtered
+            config = task_tool._lookup("test_agent")
+            filtered = task_tool._filter_tools(config)
+            assert "echo" in filtered
+            assert "nonexistent" not in filtered
 
     @pytest.mark.asyncio
     async def test_filter_tools_exclude_unregistered(self) -> None:
         """Requesting a tool not in the full registry is silently ignored."""
-        full_registry = ToolRegistry()
-        full_registry.register(EchoTool())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "test_agent", "Test agent", tools=["echo", "missing_tool"])
 
-        subagents = {
-            "test_agent": SubAgent(
-                name="test_agent",
-                description="Test agent",
-                tools={"echo", "missing_tool"},
-            ),
-        }
+            full_registry = ToolRegistry()
+            full_registry.register(EchoTool())
 
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=full_registry, agent_dirs=[tmpdir])
 
-        filtered = task_tool._filter_tools(subagents["test_agent"])
-        assert "echo" in filtered
-        assert "missing_tool" not in filtered
+            config = task_tool._lookup("test_agent")
+            filtered = task_tool._filter_tools(config)
+            assert "echo" in filtered
+            assert "missing_tool" not in filtered
 
     @pytest.mark.asyncio
     async def test_filter_tools_allow_all(self) -> None:
         """tools=None includes all tools from the full registry."""
-        full_registry = ToolRegistry()
-        full_registry.register(EchoTool())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "test_agent", "Test agent")
 
-        subagents = {
-            "test_agent": SubAgent(
-                name="test_agent",
-                description="Test agent",
-                tools=None,
-            ),
-        }
+            full_registry = ToolRegistry()
+            full_registry.register(EchoTool())
 
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=full_registry, agent_dirs=[tmpdir])
 
-        filtered = task_tool._filter_tools(subagents["test_agent"])
-        assert "echo" in filtered
-        assert len(filtered) == 1
+            config = task_tool._lookup("test_agent")
+            filtered = task_tool._filter_tools(config)
+            assert "echo" in filtered
+            assert len(filtered) == 1
 
     @pytest.mark.asyncio
     async def test_basic_execution(self) -> None:
         """Task tool launches a subagent and returns its result."""
-        full_registry = ToolRegistry()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "basic", "A basic test agent.")
 
-        subagents = {
-            "basic": SubAgent(
-                name="basic",
-                description="A basic test agent.",
-                tools=None,
-            ),
-        }
+            llm = MockLLM([
+                LLMResponse(content="Task completed successfully.", finish_reason="stop"),
+            ])
 
-        llm = MockLLM([
-            LLMResponse(content="Task completed successfully.", finish_reason="stop"),
-        ])
+            task_tool = TaskTool(llm=llm, tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
 
-        task_tool = TaskTool(
-            llm=llm,
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            result = await task_tool.execute(
+                description="test task",
+                prompt="do something",
+                subagent_type="basic",
+            )
 
-        result = await task_tool.execute(
-            description="test task",
-            prompt="do something",
-            subagent_type="basic",
-        )
-
-        assert "task_id:" in result
-        assert "<task_result>" in result
-        assert "Task completed successfully." in result
-        assert "</task_result>" in result
+            assert "task_id:" in result
+            assert "<task_result>" in result
+            assert "Task completed successfully." in result
+            assert "</task_result>" in result
 
     @pytest.mark.asyncio
     async def test_task_resumption(self) -> None:
         """Providing a task_id resumes the previous subagent session."""
-        full_registry = ToolRegistry()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "resume", "Resumable agent.")
 
-        subagents = {
-            "resume": SubAgent(
-                name="resume",
-                description="Resumable agent.",
-                tools=None,
-            ),
-        }
+            llm = MockLLM([
+                LLMResponse(content="First response.", finish_reason="stop"),
+                LLMResponse(content="Resumed response.", finish_reason="stop"),
+            ])
 
-        llm = MockLLM([
-            # First call: subagent run 1
-            LLMResponse(content="First response.", finish_reason="stop"),
-            # Second call: subagent run 2 (resumed)
-            LLMResponse(content="Resumed response.", finish_reason="stop"),
-        ])
+            task_tool = TaskTool(llm=llm, tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
 
-        task_tool = TaskTool(
-            llm=llm,
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            result1 = await task_tool.execute(
+                description="first",
+                prompt="say first",
+                subagent_type="resume",
+            )
+            assert "First response." in result1
 
-        # First run: creates a new session
-        result1 = await task_tool.execute(
-            description="first",
-            prompt="say first",
-            subagent_type="resume",
-        )
-        assert "First response." in result1
+            task_id = result1.split("task_id: ")[1].split(" ")[0]
 
-        # Extract task_id from the result
-        task_id = result1.split("task_id: ")[1].split(" ")[0]
-
-        # Second run: resumes the same session
-        result2 = await task_tool.execute(
-            description="second",
-            prompt="continue",
-            subagent_type="resume",
-            task_id=task_id,
-        )
-        assert "Resumed response." in result2
+            result2 = await task_tool.execute(
+                description="second",
+                prompt="continue",
+                subagent_type="resume",
+                task_id=task_id,
+            )
+            assert "Resumed response." in result2
 
     @pytest.mark.asyncio
     async def test_task_id_not_found(self) -> None:
         """Invalid task_id returns an error message."""
-        subagents = {
-            "basic": SubAgent(name="basic", description="A basic agent."),
-        }
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=ToolRegistry(),
-            subagents=subagents,
-        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "basic", "A basic agent.")
 
-        result = await task_tool.execute(
-            description="test",
-            prompt="do something",
-            subagent_type="basic",
-            task_id="nonexistent_task_id",
-        )
-        assert "not found" in result
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
+
+            result = await task_tool.execute(
+                description="test",
+                prompt="do something",
+                subagent_type="basic",
+                task_id="nonexistent_task_id",
+            )
+            assert "not found" in result
 
     @pytest.mark.asyncio
     async def test_dynamic_description(self) -> None:
         """Description includes available subagent names and descriptions."""
-        subagents = {
-            "alpha": SubAgent(name="alpha", description="Alpha agent description."),
-            "beta": SubAgent(name="beta", description="Beta agent description."),
-        }
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "alpha", "Alpha agent description.")
+            _write_agent(Path(tmpdir), "beta", "Beta agent description.")
 
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=ToolRegistry(),
-            subagents=subagents,
-        )
+            task_tool = TaskTool(llm=MockLLM([]), tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
 
-        desc = task_tool.description
-        assert "alpha" in desc
-        assert "Alpha agent description" in desc
-        assert "beta" in desc
-        assert "Beta agent description" in desc
-        assert "Available agent types" in desc
+            desc = task_tool.description
+            assert "alpha" in desc
+            assert "Alpha agent description" in desc
+            assert "beta" in desc
+            assert "Beta agent description" in desc
+            assert "Available agent types" in desc
 
     @pytest.mark.asyncio
     async def test_to_definition(self) -> None:
         """to_definition returns the correct OpenAI-style dict."""
-        task_tool = TaskTool(
-            llm=MockLLM([]),
-            tool_registry=ToolRegistry(),
-            subagents=BUILTIN_SUBAGENTS,
-        )
+        task_tool = TaskTool(llm=MockLLM([]), tool_registry=ToolRegistry())
 
         definition = task_tool.to_definition()
         assert definition["type"] == "function"
@@ -284,116 +239,79 @@ class TestTaskTool:
     @pytest.mark.asyncio
     async def test_subagent_tool_call_loop(self) -> None:
         """Subagent can call a tool, get result, then produce final answer."""
-        full_registry = ToolRegistry()
-        full_registry.register(EchoTool())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "tool_user", "Agent that uses tools.", tools=["echo"])
 
-        subagents = {
-            "tool_user": SubAgent(
-                name="tool_user",
-                description="Agent that uses tools.",
-                tools={"echo"},
-            ),
-        }
+            full_registry = ToolRegistry()
+            full_registry.register(EchoTool())
 
-        llm = MockLLM([
-            # First: ask to call echo tool
-            LLMResponse(
-                content=None,
-                tool_calls=[
-                    ToolCall(
-                        id="call_1",
-                        name="echo",
-                        arguments='{"text": "hello world"}',
-                    )
-                ],
-                finish_reason="tool_calls",
-            ),
-            # Second: produce final answer
-            LLMResponse(
-                content="Got echo result and finished.",
-                finish_reason="stop",
-            ),
-        ])
+            llm = MockLLM([
+                LLMResponse(
+                    content=None,
+                    tool_calls=[
+                        ToolCall(id="call_1", name="echo", arguments='{"text": "hello world"}')
+                    ],
+                    finish_reason="tool_calls",
+                ),
+                LLMResponse(content="Got echo result and finished.", finish_reason="stop"),
+            ])
 
-        task_tool = TaskTool(
-            llm=llm,
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            task_tool = TaskTool(llm=llm, tool_registry=full_registry, agent_dirs=[tmpdir])
 
-        result = await task_tool.execute(
-            description="echo task",
-            prompt="use echo tool",
-            subagent_type="tool_user",
-        )
+            result = await task_tool.execute(
+                description="echo task",
+                prompt="use echo tool",
+                subagent_type="tool_user",
+            )
 
-        assert "task_id:" in result
-        assert "Got echo result and finished." in result
+            assert "task_id:" in result
+            assert "Got echo result and finished." in result
 
     @pytest.mark.asyncio
     async def test_subagent_uses_its_own_memory(self) -> None:
         """Subagent has isolated memory from the parent agent."""
-        full_registry = ToolRegistry()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "mem_agent", "Agent with memory.")
 
-        llm = MockLLM([
-            LLMResponse(content="Response 1.", finish_reason="stop"),
-            LLMResponse(content="Response 2 (with context).", finish_reason="stop"),
-        ])
+            llm = MockLLM([
+                LLMResponse(content="Response 1.", finish_reason="stop"),
+                LLMResponse(content="Response 2 (with context).", finish_reason="stop"),
+            ])
 
-        subagents = {
-            "mem_agent": SubAgent(
-                name="mem_agent",
-                description="Agent with memory.",
-                tools=None,
-            ),
-        }
+            task_tool = TaskTool(llm=llm, tool_registry=ToolRegistry(), agent_dirs=[tmpdir])
 
-        task_tool = TaskTool(
-            llm=llm,
-            tool_registry=full_registry,
-            subagents=subagents,
-        )
+            result1 = await task_tool.execute(
+                description="first msg",
+                prompt="remember this number: 42",
+                subagent_type="mem_agent",
+            )
+            task_id = result1.split("task_id: ")[1].split(" ")[0]
 
-        result1 = await task_tool.execute(
-            description="first msg",
-            prompt="remember this number: 42",
-            subagent_type="mem_agent",
-        )
-        task_id = result1.split("task_id: ")[1].split(" ")[0]
+            result2 = await task_tool.execute(
+                description="recall",
+                prompt="what was the number?",
+                subagent_type="mem_agent",
+                task_id=task_id,
+            )
 
-        result2 = await task_tool.execute(
-            description="recall",
-            prompt="what was the number?",
-            subagent_type="mem_agent",
-            task_id=task_id,
-        )
-
-        assert "Response 2" in result2
+            assert "Response 2" in result2
 
     @pytest.mark.asyncio
     async def test_subagent_error_propagation(self) -> None:
         """Errors during subagent execution are captured and returned."""
-        llm = MockLLM([])  # No responses — will fail at some point
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_agent(Path(tmpdir), "basic", "Basic agent.")
 
-        subagents = {
-            "basic": SubAgent(
-                name="basic",
-                description="Basic agent.",
-            ),
-        }
+            task_tool = TaskTool(
+                llm=MockLLM([]),
+                tool_registry=ToolRegistry(),
+                agent_dirs=[tmpdir],
+            )
 
-        task_tool = TaskTool(
-            llm=llm,
-            tool_registry=ToolRegistry(),
-            subagents=subagents,
-        )
+            result = await task_tool.execute(
+                description="error test",
+                prompt="do something",
+                subagent_type="basic",
+            )
 
-        # The mock has no responses, so when the agent calls llm.chat it
-        # will raise IndexError
-        result = await task_tool.execute(
-            description="error test",
-            prompt="do something",
-            subagent_type="basic",
-        )
-
-        assert "Error executing task" in result
+            assert "Error executing task" in result

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+Scope = Literal["user", "project", "custom"]
 
 
 @dataclass
@@ -15,6 +18,7 @@ class SubAgent:
     description: str
     system_prompt: str | None = None
     tools: set[str] | None = None  # allowed tool names (None = all tools)
+    scope: Scope | None = None  # loaded from file-based discovery
 
 
 BUILTIN_SUBAGENTS: dict[str, SubAgent] = {

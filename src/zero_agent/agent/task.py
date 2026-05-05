@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from zero_agent.agent.react import ReActAgent
 from zero_agent.agent.subagent import BUILTIN_SUBAGENTS, SubAgent
+from zero_agent.agent.registry import AgentRegistry
 from zero_agent.llm.base import BaseLLM
 from zero_agent.tool.base import BaseTool
 from zero_agent.tool.registry import ToolRegistry
@@ -85,11 +86,14 @@ class TaskTool(BaseTool):
         self,
         llm: BaseLLM,
         tool_registry: ToolRegistry,
-        subagents: dict[str, SubAgent] | None = None,
+        agent_dirs: list[str] | None = None,
     ) -> None:
         self._llm = llm
         self._full_registry = tool_registry
-        self._subagents = subagents if subagents is not None else BUILTIN_SUBAGENTS
+
+        registry = AgentRegistry(agent_dirs=agent_dirs)
+        file_agents = registry.get_all()
+        self._subagents = {**BUILTIN_SUBAGENTS, **file_agents}
         self._sessions: dict[str, ReActAgent] = {}
         self.description = _build_description(self._subagents)
 
