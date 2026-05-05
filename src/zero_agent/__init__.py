@@ -1,6 +1,6 @@
 """zero-agent: An extensible AI Agent framework."""
 
-from zero_agent.agent import BaseAgent, ReActAgent
+from zero_agent.agent import BaseAgent, BUILTIN_SUBAGENTS, ReActAgent, SubAgent, TaskTool
 from zero_agent.hooks import (
     AgentEndContext,
     AgentStartContext,
@@ -31,7 +31,10 @@ from zero_agent.tool.builtin import (
 __all__ = [
     # Agent
     "BaseAgent",
+    "BUILTIN_SUBAGENTS",
     "ReActAgent",
+    "SubAgent",
+    "TaskTool",
     # Hooks
     "AgentEndContext",
     "AgentStartContext",

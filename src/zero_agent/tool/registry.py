@@ -34,6 +34,10 @@ class ToolRegistry:
         tool = self.get(name)
         return await tool.execute(**kwargs)
 
+    def keys(self) -> set[str]:
+        """Return the names of all registered tools."""
+        return set(self._tools.keys())
+
     def __contains__(self, name: str) -> bool:
         return name in self._tools
 
