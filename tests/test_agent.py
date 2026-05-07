@@ -30,8 +30,8 @@ class MockLLM(BaseLLM):
     async def chat_stream(self, messages: list[Message], **kwargs):
         raise NotImplementedError
 
-
-class TestReActAgent:
+    async def get_context_window(self) -> int:
+        return 128000
     @pytest.mark.asyncio
     async def test_simple_response(self) -> None:
         """When the LLM responds without tool calls, return content directly."""

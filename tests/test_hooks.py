@@ -40,9 +40,8 @@ class MockLLM(BaseLLM):
     async def chat_stream(self, messages: list[Message], **kwargs):
         raise NotImplementedError
 
-
-# ------------------------------------------------------------------
-# HookRegistry unit tests
+    async def get_context_window(self) -> int:
+        return 128000
 # ------------------------------------------------------------------
 
 

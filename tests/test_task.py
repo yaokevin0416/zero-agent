@@ -53,6 +53,9 @@ class MockLLM(BaseLLM):
     async def chat_stream(self, messages: list[Message], **kwargs):
         raise NotImplementedError
 
+    async def get_context_window(self) -> int:
+        return 128000
+
 
 class EchoTool(BaseTool):
     """Simple tool that echoes its input for testing."""

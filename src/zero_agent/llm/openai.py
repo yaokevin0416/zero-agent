@@ -159,3 +159,6 @@ class OpenAILLM(BaseLLM):
                     content=content,
                     finish_reason=choice.finish_reason or "",
                 )
+
+    async def get_context_window(self) -> int:
+        return settings.context_window_tokens

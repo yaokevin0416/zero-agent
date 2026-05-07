@@ -408,8 +408,8 @@ class MockLLM(BaseLLM):
     async def chat_stream(self, messages: list[Message], **kwargs):
         raise NotImplementedError
 
-
-class TestSkillAgentIntegration:
+    async def get_context_window(self) -> int:
+        return 128000
     @pytest.mark.asyncio
     async def test_skill_index_in_system_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

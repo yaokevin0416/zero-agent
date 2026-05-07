@@ -28,3 +28,8 @@ class BaseLLM(ABC):
     ) -> AsyncIterator[LLMResponse]:
         """Stream chat completion chunks."""
         ...
+
+    @abstractmethod
+    async def get_context_window(self) -> int:
+        """Return the model's maximum context window size in tokens."""
+        ...
