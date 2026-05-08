@@ -81,52 +81,36 @@ class ContextCompactor:
         following tool messages.  Tool results whose tool name appears in
         ``MICRO_COMPACT_PRESERVE_TOOLS`` are never replaced.
         """
-        preserve = set(settings.micro_compact_preserve_tools)
-
         if not messages or self._micro_rounds <= 0:
             return messages
 
-        rounds: list[list[int]] = []
-        current_round: list[int] = []
+        preserve = set(settings.micro_compact_preserve_tools)
+        result = list(messages)
+        round_index = 0
+        tool_end = -1
 
         for i in range(len(messages) - 1, -1, -1):
             msg = messages[i]
             if msg.role == "tool":
-                current_round.insert(0, i)
+                if msg.content == PLACEHOLDER:
+                    break
+                if tool_end == -1:
+                    tool_end = i
             elif msg.role == "assistant" and msg.tool_calls:
-                current_round.insert(0, i)
-                rounds.insert(0, current_round)
-                current_round = []
-            else:
-                if current_round:
-                    rounds.insert(0, current_round)
-                    current_round = []
-
-        if current_round:
-            rounds.insert(0, current_round)
-
-        if len(rounds) <= self._micro_rounds:
-            return messages
-
-        result = list(messages)
-        for rnd in rounds[: -self._micro_rounds]:
-            tool_name_by_id: dict[str, str] = {}
-            for idx in rnd:
-                m = result[idx]
-                if m.role == "assistant" and m.tool_calls:
-                    for tc in m.tool_calls:
-                        tool_name_by_id[tc.id] = tc.name
-
-            for idx in rnd:
-                m = result[idx]
-                if m.role == "tool" and m.tool_call_id:
-                    tool_name = tool_name_by_id.get(m.tool_call_id, "")
-                    if tool_name not in preserve:
-                        result[idx] = Message(
-                            role="tool",
-                            content=PLACEHOLDER,
-                            tool_call_id=m.tool_call_id,
-                        )
+                if round_index >= self._micro_rounds and tool_end != -1:
+                    tool_name_by_id = {tc.id: tc.name for tc in msg.tool_calls}
+                    for j in range(i + 1, tool_end + 1):
+                        m = result[j]
+                        if m.role == "tool" and m.tool_call_id:
+                            tool_name = tool_name_by_id.get(m.tool_call_id, "")
+                            if tool_name not in preserve:
+                                result[j] = Message(
+                                    role="tool",
+                                    content=PLACEHOLDER,
+                                    tool_call_id=m.tool_call_id,
+                                )
+                round_index += 1
+                tool_end = -1
 
         return result
 
