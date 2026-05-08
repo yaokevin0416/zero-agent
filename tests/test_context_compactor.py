@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
-from zero_agent.context.compactor import CompactTool, ContextCompactor, PLACEHOLDER
+from zero_agent.context.compactor import ContextCompactor, PLACEHOLDER
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.memory.conversation import ConversationMemory
@@ -230,30 +229,33 @@ class TestMicroCompact:
 # ------------------------------------------------------------------
 
 
-class TestShouldAutoCompact:
+class TestShouldCompact:
     @pytest.mark.asyncio
     async def test_below_threshold(self) -> None:
-        """Cumulative tokens below 80% of context window — no trigger."""
+        """Small messages below 80% of context window — no trigger."""
         llm = MockLLM(context_window=1000)
         memory = ConversationMemory()
         compactor = ContextCompactor(llm=llm, memory=memory)
-        assert not await compactor.should_auto_compact(500)
+        messages = [Message(role="user", content="hi")]
+        assert not await compactor.should_compact(messages)
 
     @pytest.mark.asyncio
     async def test_above_threshold(self) -> None:
-        """Cumulative tokens above 80% of context window — trigger."""
-        llm = MockLLM(context_window=1000)
+        """Large messages above 80% of context window — trigger."""
+        llm = MockLLM(context_window=100)
         memory = ConversationMemory()
         compactor = ContextCompactor(llm=llm, memory=memory)
-        assert await compactor.should_auto_compact(801)
+        messages = [Message(role="user", content="x" * 500)]
+        assert await compactor.should_compact(messages)
 
     @pytest.mark.asyncio
     async def test_at_threshold_boundary(self) -> None:
-        """At exactly 800 (80% of 1000) — no trigger (strict >)."""
+        """At exactly 80% of 1000 — no trigger (strict >)."""
         llm = MockLLM(context_window=1000)
         memory = ConversationMemory()
         compactor = ContextCompactor(llm=llm, memory=memory)
-        assert not await compactor.should_auto_compact(800)
+        messages = [Message(role="user", content="x" * 3200)]
+        assert not await compactor.should_compact(messages)
 
 
 # ------------------------------------------------------------------
@@ -275,7 +277,7 @@ class TestCompact:
             Message(role="user", content="hello"),
             Message(role="assistant", content="hi"),
         ]
-        new_msgs, summary = await compactor.compact(messages)
+        new_msgs, summary = await compactor.summary_compact(messages)
         assert "Do stuff" in summary
         assert len(new_msgs) == 1
         assert new_msgs[0].role == "system"
@@ -298,7 +300,7 @@ class TestCompact:
             Message(role="user", content="hello"),
             Message(role="assistant", content="hi"),
         ]
-        await compactor.compact(messages)
+        await compactor.summary_compact(messages)
         files = list(tmp_path.glob("*.json"))
         assert len(files) == 1
         data = json.loads(files[0].read_text())
@@ -306,34 +308,6 @@ class TestCompact:
         assert len(data["messages"]) == 2
         assert data["messages"][0]["role"] == "user"
         assert data["messages"][0]["content"] == "hello"
-
-
-# ------------------------------------------------------------------
-# CompactTool tests
-# ------------------------------------------------------------------
-
-
-class TestCompactTool:
-    @pytest.mark.asyncio
-    async def test_execute_returns_summary(self, tmp_path, monkeypatch) -> None:
-        """CompactTool.execute triggers compaction and returns summary."""
-        monkeypatch.setenv("CONVERSATION_STORAGE_DIR", str(tmp_path))
-        llm = MockLLM(responses=[
-            LLMResponse(content="## Summary\nCompacted.", finish_reason="stop"),
-        ])
-        memory = ConversationMemory()
-        compactor = ContextCompactor(llm=llm, memory=memory)
-        tool = CompactTool(compactor)
-
-        await memory.add(Message(role="user", content="task"))
-        await memory.add(Message(role="assistant", content="working"))
-
-        result = await tool.execute()
-        assert "Compacted" in result
-
-        history = await memory.get()
-        assert len(history) == 1
-        assert "Compacted" in history[0].content
 
 
 # ------------------------------------------------------------------
@@ -398,31 +372,28 @@ class TestReActAgentCompactor:
 
     @pytest.mark.asyncio
     async def test_auto_compact_triggers(self, tmp_path, monkeypatch) -> None:
-        """Agent auto-compacts when cumulative tokens exceed threshold."""
+        """Agent auto-compacts before LLM call when messages exceed threshold."""
         from zero_agent.agent.react import ReActAgent
         from zero_agent.tool.builtin.calculator import CalculatorTool
         from zero_agent.tool.registry import ToolRegistry
 
         monkeypatch.setenv("CONVERSATION_STORAGE_DIR", str(tmp_path))
-        monkeypatch.setenv("AUTO_COMPACT_THRESHOLD", "0.1")  # very low to trigger fast
+        monkeypatch.setenv("COMPACT_THRESHOLD", "0.5")
 
         llm = MockLLM(responses=[
-            # First call: tool call (with high usage to trigger compaction)
+            # Iteration 1: tool call (produces enough chars to trigger next round)
             LLMResponse(
                 content="",
                 tool_calls=[
                     ToolCall(id="c0", name="calculator", arguments='{"expression": "1+1"}'),
                 ],
                 finish_reason="tool_calls",
-                usage=__import__("zero_agent.llm.types").Usage(
-                    prompt_tokens=500, completion_tokens=10, total_tokens=510
-                ),
             ),
-            # After compaction, summary LLM response
+            # Compact: summary LLM call
             LLMResponse(content="## Summary\nCompacted.", finish_reason="stop"),
-            # Next iteration: final answer
+            # Final answer after rebuild
             LLMResponse(content="Task complete.", finish_reason="stop"),
-        ])
+        ], context_window=100)
         tools = ToolRegistry()
         tools.register(CalculatorTool())
         memory = ConversationMemory()
@@ -431,33 +402,3 @@ class TestReActAgentCompactor:
         agent = ReActAgent(llm=llm, tools=tools, memory=memory, compactor=compactor)
         result = await agent.run("Calculate")
         assert result == "Task complete."
-
-    @pytest.mark.asyncio
-    async def test_manual_compact_triggers(self, tmp_path, monkeypatch) -> None:
-        """Agent handles LLM calling the compact tool."""
-        from zero_agent.agent.react import ReActAgent
-        from zero_agent.tool.registry import ToolRegistry
-
-        monkeypatch.setenv("CONVERSATION_STORAGE_DIR", str(tmp_path))
-
-        llm = MockLLM(responses=[
-            # First: LLM calls compact tool
-            LLMResponse(
-                content="",
-                tool_calls=[
-                    ToolCall(id="cc", name="compact", arguments="{}"),
-                ],
-                finish_reason="tool_calls",
-            ),
-            # Summary LLM call
-            LLMResponse(content="## Summary\nDone.", finish_reason="stop"),
-            # Final answer
-            LLMResponse(content="Finished.", finish_reason="stop"),
-        ])
-        tools = ToolRegistry()
-        memory = ConversationMemory()
-        compactor = ContextCompactor(llm=llm, memory=memory, micro_rounds=3)
-
-        agent = ReActAgent(llm=llm, tools=tools, memory=memory, compactor=compactor)
-        result = await agent.run("Do stuff")
-        assert result == "Finished."

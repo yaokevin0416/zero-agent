@@ -4,13 +4,12 @@ from zero_agent.agent.react import ReActAgent
 from zero_agent.agent.registry import AgentRegistry
 from zero_agent.agent.subagent import SubAgent, BUILTIN_SUBAGENTS
 from zero_agent.agent.task import TaskTool
-from zero_agent.context.compactor import CompactTool, ContextCompactor
+from zero_agent.context.compactor import ContextCompactor
 
 __all__ = [
     "AgentRegistry",
     "BaseAgent",
     "BUILTIN_SUBAGENTS",
-    "CompactTool",
     "ContextCompactor",
     "ReActAgent",
     "SubAgent",

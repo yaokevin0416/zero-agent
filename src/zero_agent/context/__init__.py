@@ -1,3 +1,3 @@
-from zero_agent.context.compactor import CompactTool, ContextCompactor
+from zero_agent.context.compactor import ContextCompactor
 
-__all__ = ["CompactTool", "ContextCompactor"]
+__all__ = ["ContextCompactor"]

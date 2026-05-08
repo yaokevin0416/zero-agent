@@ -45,8 +45,8 @@ class Settings:
         return int(os.getenv("CONTEXT_WINDOW_TOKENS", "256000"))
 
     @property
-    def auto_compact_threshold(self) -> float:
-        return float(os.getenv("AUTO_COMPACT_THRESHOLD", "0.8"))
+    def compact_threshold(self) -> float:
+        return float(os.getenv("COMPACT_THRESHOLD", "0.8"))
 
     @property
     def micro_compact_preserve_tools(self) -> list[str]:

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 
 from zero_agent.agent.base import BaseAgent
 from zero_agent.config import settings
-from zero_agent.context.compactor import CompactTool, ContextCompactor
+from zero_agent.context.compactor import ContextCompactor
 from zero_agent.hooks.registry import HookAbort, HookRegistry
 from zero_agent.hooks.types import (
     AgentEndContext,
@@ -73,8 +73,6 @@ class ReActAgent(BaseAgent):
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hooks = hooks
         self._compactor = compactor
-        if compactor is not None:
-            self.tools.register(CompactTool(compactor))
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -196,18 +194,20 @@ class ReActAgent(BaseAgent):
 
         messages = await self._build_messages(prompt)
         tool_defs = self._tool_definitions()
-        cumulative_tokens = 0
-        compaction_occurred = True
 
         for _ in range(self.max_iterations):
-            # Rebuild messages from memory after manual compact
-            if compaction_occurred:
-                messages = await self._build_messages(prompt)
-                compaction_occurred = False
-
-            # ---- Layer 1: Micro Compact ----
-            if self._compactor:
+            # ---- Layer 1 + 2: Micro Compact + Summary Compact ----
+            if self._compactor and await self._compactor.should_compact(
+                messages
+            ):
                 messages = self._compactor.micro_compact(messages)
+                if await self._compactor.should_compact(messages):
+                    messages, _ = await self._compactor.summary_compact(messages)
+                    messages = [
+                        Message(role="system", content=self.system_prompt),
+                        *messages,
+                        Message(role="user", content=prompt),
+                    ]
 
             if self._hooks and self._hooks.has_hooks(EventType.LLM_BEFORE):
                 ctx = LLMBeforeContext(messages=messages)
@@ -228,18 +228,6 @@ class ReActAgent(BaseAgent):
             response: LLMResponse = await self.llm.chat(
                 messages, tools=tool_defs
             )
-
-            if response.usage:
-                cumulative_tokens += response.usage.prompt_tokens
-
-            # ---- Layer 2: Auto Compact ----
-            if self._compactor and await self._compactor.should_auto_compact(
-                cumulative_tokens
-            ):
-                new_msgs, _ = await self._compactor.compact(messages)
-                messages = new_msgs
-                cumulative_tokens = 0
-                continue
 
             if self._hooks and self._hooks.has_hooks(EventType.LLM_AFTER):
                 ctx = LLMAfterContext(messages=messages, response=response)
@@ -274,14 +262,6 @@ class ReActAgent(BaseAgent):
             tool_messages = await self._execute_tool_calls(response.tool_calls)
             messages.extend(tool_messages)
 
-            # ---- Layer 3: Manual Compact detection ----
-            if self._compactor and any(
-                tc.name == self._compactor._compact_tool_name
-                for tc in (response.tool_calls or [])
-            ):
-                compaction_occurred = True
-                cumulative_tokens = 0
-
         result = "Agent reached maximum iterations without a final answer."
         if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
             end_ctx = AgentEndContext(prompt=prompt, result=result)
@@ -302,17 +282,20 @@ class ReActAgent(BaseAgent):
 
         messages = await self._build_messages(prompt)
         tool_defs = self._tool_definitions()
-        cumulative_tokens = 0
-        compaction_occurred = True
 
         for _ in range(self.max_iterations):
-            if compaction_occurred:
-                messages = await self._build_messages(prompt)
-                compaction_occurred = False
-
-            # ---- Layer 1: Micro Compact ----
-            if self._compactor:
+            # ---- Layer 1 + 2: Micro Compact + Summary Compact ----
+            if self._compactor and await self._compactor.should_compact(
+                messages
+            ):
                 messages = self._compactor.micro_compact(messages)
+                if await self._compactor.should_compact(messages):
+                    messages, _ = await self._compactor.summary_compact(messages)
+                    messages = [
+                        Message(role="system", content=self.system_prompt),
+                        *messages,
+                        Message(role="user", content=prompt),
+                    ]
 
             if self._hooks and self._hooks.has_hooks(EventType.LLM_BEFORE):
                 ctx = LLMBeforeContext(messages=messages)
@@ -326,18 +309,6 @@ class ReActAgent(BaseAgent):
             response: LLMResponse = await self.llm.chat(
                 messages, tools=tool_defs
             )
-
-            if response.usage:
-                cumulative_tokens += response.usage.prompt_tokens
-
-            # ---- Layer 2: Auto Compact ----
-            if self._compactor and await self._compactor.should_auto_compact(
-                cumulative_tokens
-            ):
-                new_msgs, _ = await self._compactor.compact(messages)
-                messages = new_msgs
-                cumulative_tokens = 0
-                continue
 
             if self._hooks and self._hooks.has_hooks(EventType.LLM_AFTER):
                 ctx = LLMAfterContext(messages=messages, response=response)
@@ -373,14 +344,6 @@ class ReActAgent(BaseAgent):
             for tm in tool_messages:
                 yield f"\n[Observation] {tm.content}\n"
                 messages.append(tm)
-
-            # ---- Layer 3: Manual Compact detection ----
-            if self._compactor and any(
-                tc.name == self._compactor._compact_tool_name
-                for tc in (response.tool_calls or [])
-            ):
-                compaction_occurred = True
-                cumulative_tokens = 0
 
         final = "Agent reached maximum iterations without a final answer."
         yield f"\n{final}"

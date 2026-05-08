@@ -1,9 +1,8 @@
-"""Three-layer context compression module.
+"""Two-layer context compression module.
 
 Layer 1 (Micro):  Replace old tool results with placeholders before each LLM call.
-Layer 2 (Auto):   When cumulative tokens exceed threshold, save full conversation
+Layer 2 (Summary): When estimated tokens exceed threshold, save full conversation
                    to disk and replace with LLM-generated summary.
-Layer 3 (Manual): CompactTool allows the LLM to trigger the same mechanism on demand.
 """
 
 from __future__ import annotations
@@ -17,7 +16,6 @@ from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import Message
 from zero_agent.memory.base import BaseMemory
 from zero_agent.memory.conversation import ConversationMemory
-from zero_agent.tool.base import BaseTool
 
 SUMMARY_SYSTEM_PROMPT = """\
 You are a context summarization specialist for an AI agent.
@@ -48,7 +46,7 @@ PLACEHOLDER = "[Previous tool result omitted — see context summary]"
 
 
 class ContextCompactor:
-    """Three-layer context compression manager."""
+    """Two-layer context compression manager."""
 
     def __init__(
         self,
@@ -59,7 +57,6 @@ class ContextCompactor:
         self._llm = llm
         self._memory = memory
         self._micro_rounds = micro_rounds
-        self._compact_tool_name = "compact"
 
         from zero_agent.agent.react import ReActAgent
 
@@ -118,17 +115,27 @@ class ContextCompactor:
     # Layer 2: Auto Compact
     # ------------------------------------------------------------------
 
-    async def should_auto_compact(self, cumulative_tokens: int) -> bool:
-        """Return True if cumulative prompt tokens exceed the threshold."""
+    @staticmethod
+    def _estimate_tokens(messages: list[Message]) -> int:
+        """Rough token estimation: total character count ÷ 4 (conservative lower bound)."""
+        total = 0
+        for m in messages:
+            total += len(m.content or "")
+            for tc in m.tool_calls or []:
+                total += len(tc.arguments or "")
+        return total // 4
+
+    async def should_compact(self, messages: list[Message]) -> bool:
+        """Return True if the estimated token count exceeds the threshold."""
         window = await self._llm.get_context_window()
-        threshold = int(window * settings.auto_compact_threshold)
-        return cumulative_tokens > threshold
+        threshold = int(window * settings.compact_threshold)
+        return self._estimate_tokens(messages) > threshold
 
     # ------------------------------------------------------------------
-    # Layer 2 & 3: Shared Compaction Logic
+    # Layer 2: Summary Compact
     # ------------------------------------------------------------------
 
-    async def compact(self, messages: list[Message]) -> tuple[list[Message], str]:
+    async def summary_compact(self, messages: list[Message]) -> tuple[list[Message], str]:
         """Execute the full compaction pipeline.
 
         Returns a tuple of (new_messages, summary_text).
@@ -187,27 +194,3 @@ class ContextCompactor:
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         return str(filepath)
-
-
-class CompactTool(BaseTool):
-    """Tool that allows the LLM to manually trigger context compaction."""
-
-    name = "compact"
-    description = (
-        "Compress the conversation context to save tokens. "
-        "Saves the full conversation to disk and replaces history "
-        "with a structured summary."
-    )
-    parameters = {
-        "type": "object",
-        "properties": {},
-        "required": [],
-    }
-
-    def __init__(self, compactor: ContextCompactor) -> None:
-        self._compactor = compactor
-
-    async def execute(self, **kwargs) -> str:
-        messages = await self._compactor._memory.get()
-        _, summary = await self._compactor.compact(messages)
-        return summary
