@@ -15,5 +15,5 @@ class AgentState:
 
     system_prompt: str
     prompt: str
-    messages: list[Message] = field(default_factory=list)
     run_id: str
+    messages: list[Message] = field(default_factory=list)
