@@ -5,6 +5,7 @@ from collections.abc import Callable, Awaitable
 from typing import Any, Protocol, runtime_checkable
 
 from zero_agent.hooks.context import HookContext
+from zero_agent.hooks.policies import HookErrorPolicy
 
 
 @runtime_checkable
@@ -34,3 +35,4 @@ class HookRegistration:
     priority: int = 100
     scope: str = "*"
     enabled: bool = True
+    error_policy: HookErrorPolicy = HookErrorPolicy.FAIL_OPEN

@@ -108,8 +108,9 @@ class ReActAgent(BaseAgent):
             return Message(role="tool", content=f"Error: invalid JSON in arguments: {exc}", tool_call_id=tc.id)
 
         tool_name = tc.name
+        tool_scope = f"tool:{tool_name}"
 
-        if self._hook_manager and self._hook_manager.has_hooks("before_tool"):
+        if self._hook_manager and self._hook_manager.has_hooks("before_tool", scope=tool_scope):
             ctx = HookContext(
                 agent_id="react_agent",
                 run_id=run_id,
@@ -117,7 +118,7 @@ class ReActAgent(BaseAgent):
                 input=kwargs,
                 state={"tool_name": tool_name, "tool_call_id": tc.id},
             )
-            pipeline = self._hook_manager.build_pipeline("before_tool")
+            pipeline = self._hook_manager.build_pipeline("before_tool", scope=tool_scope)
             try:
                 output = await pipeline.run(
                     ctx,
@@ -127,26 +128,26 @@ class ReActAgent(BaseAgent):
                 return Message(role="tool", content=abort.reason, tool_call_id=tc.id)
             except Exception as exc:
                 error_msg = f"Error executing tool '{tool_name}': {exc}"
-                if self._hook_manager and self._hook_manager.has_hooks("tool_error"):
+                if self._hook_manager and self._hook_manager.has_hooks("tool_error", scope=tool_scope):
                     ctx.event_name = "tool_error"
                     ctx.output = error_msg
                     ctx.state["error"] = exc
-                    await self._run_after_pipeline("tool_error", ctx)
+                    await self._run_after_pipeline("tool_error", ctx, scope=tool_scope)
                     output = ctx.output
                 else:
                     output = error_msg
             else:
-                if self._hook_manager.has_hooks("after_tool"):
+                if self._hook_manager.has_hooks("after_tool", scope=tool_scope):
                     ctx.event_name = "after_tool"
                     ctx.output = output
-                    await self._run_after_pipeline("after_tool", ctx)
+                    await self._run_after_pipeline("after_tool", ctx, scope=tool_scope)
                     output = ctx.output
         else:
             try:
                 output = await self.tools.execute(tool_name, **kwargs)
             except Exception as exc:
                 error_msg = f"Error executing tool '{tool_name}': {exc}"
-                if self._hook_manager and self._hook_manager.has_hooks("tool_error"):
+                if self._hook_manager and self._hook_manager.has_hooks("tool_error", scope=tool_scope):
                     ctx = HookContext(
                         agent_id="react_agent",
                         run_id=run_id,
@@ -155,12 +156,12 @@ class ReActAgent(BaseAgent):
                         output=error_msg,
                         state={"tool_name": tool_name, "error": exc},
                     )
-                    await self._run_after_pipeline("tool_error", ctx)
+                    await self._run_after_pipeline("tool_error", ctx, scope=tool_scope)
                     output = ctx.output
                 else:
                     output = error_msg
             else:
-                if self._hook_manager and self._hook_manager.has_hooks("after_tool"):
+                if self._hook_manager and self._hook_manager.has_hooks("after_tool", scope=tool_scope):
                     ctx = HookContext(
                         agent_id="react_agent",
                         run_id=run_id,
@@ -168,7 +169,7 @@ class ReActAgent(BaseAgent):
                         output=output,
                         state={"tool_name": tool_name, "tool_call_id": tc.id},
                     )
-                    await self._run_after_pipeline("after_tool", ctx)
+                    await self._run_after_pipeline("after_tool", ctx, scope=tool_scope)
                     output = ctx.output
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
@@ -189,20 +190,22 @@ class ReActAgent(BaseAgent):
             if msg.role in ("user", "assistant", "tool"):
                 await self.memory.add(msg)
 
-    async def _run_after_pipeline(self, event: str, ctx: HookContext) -> None:
+    async def _run_after_pipeline(
+        self, event: str, ctx: HookContext, *, scope: str | None = None
+    ) -> None:
         """Emit an after-event pipeline, swallowing HookAbort.
 
         After-event hooks are observational — raising HookAbort inside one
         is a usage error.  We log a warning and swallow it.
         """
-        if not self._hook_manager or not self._hook_manager.has_hooks(event):
+        if not self._hook_manager or not self._hook_manager.has_hooks(event, scope=scope):
             return
-        pipeline = self._hook_manager.build_pipeline(event)
+        pipeline = self._hook_manager.build_pipeline(event, scope=scope)
         try:
             await pipeline.run(ctx, _identity)
         except HookAbort:
             logger.warning(
-                "HookAbort raised in after-event %s — "
+                "HookAbort raised in %s — "
                 "HookAbort should only be used in before-events. "
                 "The abort reason is ignored.",
                 event,
@@ -412,7 +415,24 @@ class ReActAgent(BaseAgent):
                     logger.warning("HookAbort raised in after_llm — ignored.")
 
             if response.content:
-                yield response.content
+                if self._hook_manager and self._hook_manager.has_hooks("on_llm_chunk"):
+                    chunk_ctx = HookContext(
+                        agent_id="react_agent",
+                        run_id=run_id,
+                        event_name="on_llm_chunk",
+                        input=messages,
+                        output=response,
+                    )
+                    pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
+                    try:
+                        result = await pipeline.run(chunk_ctx, _identity)
+                        chunk_text = result.content if hasattr(result, "content") else result
+                        yield chunk_text or ""
+                    except HookAbort:
+                        logger.warning("HookAbort raised in on_llm_chunk — ignored.")
+                        yield response.content
+                else:
+                    yield response.content
 
             if not response.tool_calls:
                 assistant_msg = Message(
