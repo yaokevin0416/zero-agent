@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 from zero_agent.agent.base import BaseAgent
 from zero_agent.config import settings
+from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import HookAbort
 from zero_agent.hooks.manager import HookManager
@@ -192,6 +193,11 @@ class ReActAgent(BaseAgent):
     async def run(self, prompt: str) -> str:
         """Run the ReAct loop and return the final text answer."""
         run_id = str(uuid.uuid4())
+        agent_state = AgentState(
+            system_prompt=self.system_prompt,
+            prompt=prompt,
+            run_id=run_id,
+        )
 
         # ---- agent_start pipeline ----
         ctx = HookContext(
@@ -199,14 +205,16 @@ class ReActAgent(BaseAgent):
             run_id=run_id,
             event_name="agent_start",
             input=prompt,
+            agent_state=agent_state,
         )
         pipeline = self._hook_manager.build_pipeline("agent_start")
         try:
             prompt = await pipeline.run(ctx, _return_input)
+            agent_state.prompt = prompt
         except HookAbort as abort:
             return abort.reason
 
-        messages = await self._build_messages(prompt)
+        agent_state.messages = await self._build_messages(agent_state.prompt)
         tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
@@ -215,8 +223,8 @@ class ReActAgent(BaseAgent):
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="before_llm",
-                input=messages,
-                metadata={"system_prompt": self.system_prompt, "prompt": prompt},
+                input=agent_state.messages,
+                agent_state=agent_state,
             )
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
@@ -224,11 +232,11 @@ class ReActAgent(BaseAgent):
                     ctx,
                     lambda c: self.llm.chat(c.input, tools=tool_defs),
                 )
-                messages = ctx.input
             except HookAbort as abort:
-                assistant_msg = Message(role="assistant", content=abort.reason)
-                messages.append(assistant_msg)
-                await self._persist_messages(messages[1:])
+                agent_state.messages.append(
+                    Message(role="assistant", content=abort.reason)
+                )
+                await self._persist_messages(agent_state.messages[1:])
                 result = abort.reason
                 result = await self._run_agent_end_pipeline(run_id, prompt, result)
                 return result
@@ -238,8 +246,9 @@ class ReActAgent(BaseAgent):
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="after_llm",
-                input=messages,
+                input=agent_state.messages,
                 output=response,
+                agent_state=agent_state,
             )
             pipeline = self._hook_manager.build_pipeline("after_llm")
             try:
@@ -250,28 +259,30 @@ class ReActAgent(BaseAgent):
 
             # ---- No tool calls → final answer ----
             if not response.tool_calls:
-                assistant_msg = Message(
-                    role="assistant",
-                    content=response.content or "",
-                    reasoning_content=response.reasoning_content,
+                agent_state.messages.append(
+                    Message(
+                        role="assistant",
+                        content=response.content or "",
+                        reasoning_content=response.reasoning_content,
+                    )
                 )
-                messages.append(assistant_msg)
-                await self._persist_messages(messages[1:])  # skip system prompt
+                await self._persist_messages(agent_state.messages[1:])
                 result = response.content or ""
                 result = await self._run_agent_end_pipeline(run_id, prompt, result)
                 return result
 
             # ---- Tool execution ----
-            assistant_msg = Message(
-                role="assistant",
-                content=response.content or "",
-                tool_calls=response.tool_calls,
-                reasoning_content=response.reasoning_content,
+            agent_state.messages.append(
+                Message(
+                    role="assistant",
+                    content=response.content or "",
+                    tool_calls=response.tool_calls,
+                    reasoning_content=response.reasoning_content,
+                )
             )
-            messages.append(assistant_msg)
 
             tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
-            messages.extend(tool_messages)
+            agent_state.messages.extend(tool_messages)
 
         result = "Agent reached maximum iterations without a final answer."
         result = await self._run_agent_end_pipeline(run_id, prompt, result)
@@ -280,6 +291,11 @@ class ReActAgent(BaseAgent):
     async def stream(self, prompt: str) -> AsyncIterator[str]:
         """Stream the ReAct loop, yielding intermediate outputs."""
         run_id = str(uuid.uuid4())
+        agent_state = AgentState(
+            system_prompt=self.system_prompt,
+            prompt=prompt,
+            run_id=run_id,
+        )
 
         # ---- agent_start pipeline ----
         ctx = HookContext(
@@ -287,15 +303,17 @@ class ReActAgent(BaseAgent):
             run_id=run_id,
             event_name="agent_start",
             input=prompt,
+            agent_state=agent_state,
         )
         pipeline = self._hook_manager.build_pipeline("agent_start")
         try:
             prompt = await pipeline.run(ctx, _return_input)
+            agent_state.prompt = prompt
         except HookAbort as abort:
             yield abort.reason
             return
 
-        messages = await self._build_messages(prompt)
+        agent_state.messages = await self._build_messages(agent_state.prompt)
         tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
@@ -304,8 +322,8 @@ class ReActAgent(BaseAgent):
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="before_llm",
-                input=messages,
-                metadata={"system_prompt": self.system_prompt, "prompt": prompt},
+                input=agent_state.messages,
+                agent_state=agent_state,
             )
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
@@ -313,7 +331,6 @@ class ReActAgent(BaseAgent):
                     ctx,
                     lambda c: self.llm.chat(c.input, tools=tool_defs),
                 )
-                messages = ctx.input
             except HookAbort as abort:
                 yield abort.reason
                 return
@@ -323,8 +340,9 @@ class ReActAgent(BaseAgent):
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="after_llm",
-                input=messages,
+                input=agent_state.messages,
                 output=response,
+                agent_state=agent_state,
             )
             pipeline = self._hook_manager.build_pipeline("after_llm")
             try:
@@ -338,8 +356,9 @@ class ReActAgent(BaseAgent):
                     agent_id="react_agent",
                     run_id=run_id,
                     event_name="on_llm_chunk",
-                    input=messages,
+                    input=agent_state.messages,
                     output=response,
+                    agent_state=agent_state,
                 )
                 pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
                 try:
@@ -351,31 +370,33 @@ class ReActAgent(BaseAgent):
                     yield response.content
 
             if not response.tool_calls:
-                assistant_msg = Message(
-                    role="assistant",
-                    content=response.content or "",
-                    reasoning_content=response.reasoning_content,
+                agent_state.messages.append(
+                    Message(
+                        role="assistant",
+                        content=response.content or "",
+                        reasoning_content=response.reasoning_content,
+                    )
                 )
-                messages.append(assistant_msg)
-                await self._persist_messages(messages[1:])
+                await self._persist_messages(agent_state.messages[1:])
                 await self._run_agent_end_pipeline(
                     run_id, prompt, response.content or ""
                 )
                 return
 
             # Execute tools and yield observation.
-            assistant_msg = Message(
-                role="assistant",
-                content=response.content or "",
-                tool_calls=response.tool_calls,
-                reasoning_content=response.reasoning_content,
+            agent_state.messages.append(
+                Message(
+                    role="assistant",
+                    content=response.content or "",
+                    tool_calls=response.tool_calls,
+                    reasoning_content=response.reasoning_content,
+                )
             )
-            messages.append(assistant_msg)
 
             tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
             for tm in tool_messages:
                 yield f"\n[Observation] {tm.content}\n"
-                messages.append(tm)
+                agent_state.messages.append(tm)
 
         final = "Agent reached maximum iterations without a final answer."
         yield f"\n{final}"

@@ -3,6 +3,7 @@
 from zero_agent.agent import AgentRegistry, BaseAgent, BUILTIN_SUBAGENTS, ReActAgent, SubAgent, SubAgentLoader, TaskTool
 from zero_agent.hooks import (
     AgentInterrupted,
+    AgentState,
     CompactionMiddleware,
     HookAbort,
     HookContext,
@@ -43,6 +44,7 @@ __all__ = [
     "TaskTool",
     # Hooks
     "AgentInterrupted",
+    "AgentState",
     "CompactionMiddleware",
     "HookAbort",
     "HookContext",

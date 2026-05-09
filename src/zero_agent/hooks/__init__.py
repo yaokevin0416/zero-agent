@@ -1,3 +1,4 @@
+from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.base import HookRegistration, MiddlewareHook
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import AgentInterrupted, HookAbort
@@ -16,6 +17,7 @@ from zero_agent.hooks.scopes import match_scope
 
 __all__ = [
     "AgentInterrupted",
+    "AgentState",
     "CompactionMiddleware",
     "HookAbort",
     "HookContext",

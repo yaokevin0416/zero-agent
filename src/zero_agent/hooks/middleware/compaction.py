@@ -63,8 +63,8 @@ class CompactionMiddleware(MiddlewareHook):
             name="compaction", priority=50,
         )
 
-    ``system_prompt`` and ``prompt`` must be provided via
-    ``ctx.metadata`` — ReActAgent does this automatically.
+    ``ctx.agent_state`` must carry ``system_prompt``, ``prompt``,
+    and ``messages`` — ReActAgent does this automatically.
     """
 
     def __init__(
@@ -179,14 +179,13 @@ class CompactionMiddleware(MiddlewareHook):
             role="system",
             content=f"## Context Summary (full log: {filepath})\n\n{summary}",
         )
-
-        user_msg = Message(role="user", content=ctx.metadata["prompt"])
-        system_prompt = ctx.metadata.get("system_prompt", "")
+        user_msg = Message(role="user", content=ctx.agent_state.prompt)
         ctx.input = [
-            Message(role="system", content=system_prompt),
+            Message(role="system", content=ctx.agent_state.system_prompt),
             system_msg,
             user_msg,
         ]
+        ctx.agent_state.messages = ctx.input
 
     async def _generate_summary(self, messages: list[Message]) -> str:
         """Generate a structured summary using the summary agent."""

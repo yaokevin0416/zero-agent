@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.middleware.compaction import CompactionMiddleware, PLACEHOLDER
 from zero_agent.llm.base import BaseLLM
@@ -60,7 +61,12 @@ def _make_ctx(messages: list[Message], system_prompt: str = "sys", prompt: str =
         run_id="run",
         event_name="before_llm",
         input=messages,
-        metadata={"system_prompt": system_prompt, "prompt": prompt},
+        agent_state=AgentState(
+            system_prompt=system_prompt,
+            prompt=prompt,
+            messages=messages,
+            run_id="run",
+        ),
     )
 
 
