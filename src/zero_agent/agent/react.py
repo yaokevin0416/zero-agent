@@ -2,23 +2,15 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator
 
 from zero_agent.agent.base import BaseAgent
 from zero_agent.config import settings
 from zero_agent.context.compactor import ContextCompactor
-from zero_agent.hooks.registry import HookAbort, HookRegistry
-from zero_agent.hooks.types import (
-    AgentEndContext,
-    AgentStartContext,
-    Context,
-    EventType,
-    LLMAfterContext,
-    LLMBeforeContext,
-    ToolAfterContext,
-    ToolBeforeContext,
-    ToolErrorContext,
-)
+from zero_agent.hooks.context import HookContext
+from zero_agent.hooks.exceptions import HookAbort
+from zero_agent.hooks.manager import HookManager
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.memory.base import BaseMemory
@@ -30,6 +22,16 @@ from zero_agent.tool.registry import ToolRegistry
 logger = logging.getLogger(__name__)
 
 
+async def _identity(ctx: HookContext):
+    """Pipeline final-handler: return ``ctx.output`` unchanged."""
+    return ctx.output
+
+
+async def _return_input(ctx: HookContext):
+    """Pipeline final-handler: return ``ctx.input`` unchanged."""
+    return ctx.input
+
+
 class ReActAgent(BaseAgent):
     """Agent that implements the ReAct (Reasoning + Acting) pattern.
 
@@ -38,6 +40,9 @@ class ReActAgent(BaseAgent):
     2. **Action**: If a tool call is requested, execute it.
     3. **Observation**: Feed the tool result back to the LLM.
     4. Repeat until the LLM produces a final answer (no tool call).
+
+    Hook pipelines wrap LLM and tool lifecycle events (before/after)
+    via :class:`HookManager`.
     """
 
     def __init__(
@@ -47,7 +52,7 @@ class ReActAgent(BaseAgent):
         memory: BaseMemory | None = None,
         system_prompt: str | None = None,
         max_iterations: int | None = None,
-        hooks: HookRegistry | None = None,
+        hook_manager: HookManager | None = None,
         skill_registry: SkillRegistry | None = None,
         compactor: ContextCompactor | None = None,
     ) -> None:
@@ -71,7 +76,7 @@ class ReActAgent(BaseAgent):
                 self.system_prompt += f"\n\n{index}"
             self.tools.register(SkillTool(skill_registry))
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
-        self._hooks = hooks
+        self._hook_manager = hook_manager
         self._compactor = compactor
 
     # ------------------------------------------------------------------
@@ -95,8 +100,8 @@ class ReActAgent(BaseAgent):
         defs = self.tools.get_definitions()
         return defs if defs else None
 
-    async def _execute_tool_call(self, tc: ToolCall) -> Message:
-        """Execute a single tool call with before/after/error hooks."""
+    async def _execute_tool_call(self, tc: ToolCall, run_id: str) -> Message:
+        """Execute a single tool call wrapped in before/after/error pipelines."""
         try:
             kwargs = json.loads(tc.arguments)
         except json.JSONDecodeError as exc:
@@ -104,53 +109,77 @@ class ReActAgent(BaseAgent):
 
         tool_name = tc.name
 
-        if self._hooks and self._hooks.has_hooks(EventType.TOOL_BEFORE):
-            ctx = ToolBeforeContext(
-                tool_name=tc.name,
-                arguments=kwargs,
-                tool_call_id=tc.id,
+        if self._hook_manager and self._hook_manager.has_hooks("before_tool"):
+            ctx = HookContext(
+                agent_id="react_agent",
+                run_id=run_id,
+                event_name="before_tool",
+                input=kwargs,
+                state={"tool_name": tool_name, "tool_call_id": tc.id},
             )
+            pipeline = self._hook_manager.build_pipeline("before_tool")
             try:
-                await self._hooks.emit(EventType.TOOL_BEFORE, ctx)
+                output = await pipeline.run(
+                    ctx,
+                    lambda c: self.tools.execute(c.state["tool_name"], **c.input),
+                )
             except HookAbort as abort:
                 return Message(role="tool", content=abort.reason, tool_call_id=tc.id)
-            tool_name = ctx.tool_name
-            kwargs = ctx.arguments
-
-        try:
-            output = await self.tools.execute(tool_name, **kwargs)
-        except Exception as exc:
-            if self._hooks and self._hooks.has_hooks(EventType.TOOL_ERROR):
-                await self._emit_after(
-                    EventType.TOOL_ERROR,
-                    ToolErrorContext(
-                        tool_name=tool_name,
-                        arguments=kwargs,
-                        error=exc,
-                        tool_call_id=tc.id,
-                    ),
-                )
-            output = f"Error executing tool '{tool_name}': {exc}"
+            except Exception as exc:
+                error_msg = f"Error executing tool '{tool_name}': {exc}"
+                if self._hook_manager and self._hook_manager.has_hooks("tool_error"):
+                    ctx.event_name = "tool_error"
+                    ctx.output = error_msg
+                    ctx.state["error"] = exc
+                    await self._run_after_pipeline("tool_error", ctx)
+                    output = ctx.output
+                else:
+                    output = error_msg
+            else:
+                if self._hook_manager.has_hooks("after_tool"):
+                    ctx.event_name = "after_tool"
+                    ctx.output = output
+                    await self._run_after_pipeline("after_tool", ctx)
+                    output = ctx.output
         else:
-            if self._hooks and self._hooks.has_hooks(EventType.TOOL_AFTER):
-                ctx = ToolAfterContext(
-                    tool_name=tool_name,
-                    arguments=kwargs,
-                    result=output,
-                    tool_call_id=tc.id,
-                )
-                await self._emit_after(EventType.TOOL_AFTER, ctx)
-                output = ctx.result
+            try:
+                output = await self.tools.execute(tool_name, **kwargs)
+            except Exception as exc:
+                error_msg = f"Error executing tool '{tool_name}': {exc}"
+                if self._hook_manager and self._hook_manager.has_hooks("tool_error"):
+                    ctx = HookContext(
+                        agent_id="react_agent",
+                        run_id=run_id,
+                        event_name="tool_error",
+                        input={"tool_name": tool_name, "tool_call_id": tc.id},
+                        output=error_msg,
+                        state={"tool_name": tool_name, "error": exc},
+                    )
+                    await self._run_after_pipeline("tool_error", ctx)
+                    output = ctx.output
+                else:
+                    output = error_msg
+            else:
+                if self._hook_manager and self._hook_manager.has_hooks("after_tool"):
+                    ctx = HookContext(
+                        agent_id="react_agent",
+                        run_id=run_id,
+                        event_name="after_tool",
+                        output=output,
+                        state={"tool_name": tool_name, "tool_call_id": tc.id},
+                    )
+                    await self._run_after_pipeline("after_tool", ctx)
+                    output = ctx.output
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
 
     async def _execute_tool_calls(
-        self, tool_calls: list[ToolCall]
+        self, tool_calls: list[ToolCall], run_id: str
     ) -> list[Message]:
         """Execute each tool call and return the corresponding tool messages."""
         results: list[Message] = []
         for tc in tool_calls:
-            msg = await self._execute_tool_call(tc)
+            msg = await self._execute_tool_call(tc, run_id)
             results.append(msg)
         return results
 
@@ -160,23 +189,43 @@ class ReActAgent(BaseAgent):
             if msg.role in ("user", "assistant", "tool"):
                 await self.memory.add(msg)
 
-    async def _emit_after(self, event: EventType, ctx: Context) -> None:
-        """Emit an after-event hook, guarding against HookAbort.
+    async def _run_after_pipeline(self, event: str, ctx: HookContext) -> None:
+        """Emit an after-event pipeline, swallowing HookAbort.
 
-        After-event hooks are observational; raising HookAbort inside one
-        is a usage error.  We log a warning and swallow the exception rather
-        than crashing the agent loop.
+        After-event hooks are observational — raising HookAbort inside one
+        is a usage error.  We log a warning and swallow it.
         """
-        if self._hooks and self._hooks.has_hooks(event):
-            try:
-                await self._hooks.emit(event, ctx)
-            except HookAbort:
-                logger.warning(
-                    "HookAbort raised in after-event %s — "
-                    "HookAbort should only be used in before-events. "
-                    "The abort reason is ignored.",
-                    event.value,
-                )
+        if not self._hook_manager or not self._hook_manager.has_hooks(event):
+            return
+        pipeline = self._hook_manager.build_pipeline(event)
+        try:
+            await pipeline.run(ctx, _identity)
+        except HookAbort:
+            logger.warning(
+                "HookAbort raised in after-event %s — "
+                "HookAbort should only be used in before-events. "
+                "The abort reason is ignored.",
+                event,
+            )
+
+    async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
+        """Run the agent_end pipeline and return the (possibly modified) result."""
+        if not self._hook_manager or not self._hook_manager.has_hooks("agent_end"):
+            return result
+        ctx = HookContext(
+            agent_id="react_agent",
+            run_id=run_id,
+            event_name="agent_end",
+            input=prompt,
+            output=result,
+        )
+        pipeline = self._hook_manager.build_pipeline("agent_end")
+        try:
+            updated = await pipeline.run(ctx, _identity)
+            return updated
+        except HookAbort:
+            logger.warning("HookAbort raised in agent_end — ignored.")
+            return result
 
     # ------------------------------------------------------------------
     # Public API
@@ -184,11 +233,19 @@ class ReActAgent(BaseAgent):
 
     async def run(self, prompt: str) -> str:
         """Run the ReAct loop and return the final text answer."""
-        if self._hooks and self._hooks.has_hooks(EventType.AGENT_START):
-            ctx = AgentStartContext(prompt=prompt)
+        run_id = str(uuid.uuid4())
+
+        # ---- agent_start pipeline ----
+        if self._hook_manager and self._hook_manager.has_hooks("agent_start"):
+            ctx = HookContext(
+                agent_id="react_agent",
+                run_id=run_id,
+                event_name="agent_start",
+                input=prompt,
+            )
+            pipeline = self._hook_manager.build_pipeline("agent_start")
             try:
-                await self._hooks.emit(EventType.AGENT_START, ctx)
-                prompt = ctx.prompt
+                prompt = await pipeline.run(ctx, _return_input)
             except HookAbort as abort:
                 return abort.reason
 
@@ -209,32 +266,49 @@ class ReActAgent(BaseAgent):
                         Message(role="user", content=prompt),
                     ]
 
-            if self._hooks and self._hooks.has_hooks(EventType.LLM_BEFORE):
-                ctx = LLMBeforeContext(messages=messages)
+            # ---- before_llm pipeline ----
+            if self._hook_manager and self._hook_manager.has_hooks("before_llm"):
+                ctx = HookContext(
+                    agent_id="react_agent",
+                    run_id=run_id,
+                    event_name="before_llm",
+                    input=messages,
+                )
+                pipeline = self._hook_manager.build_pipeline("before_llm")
                 try:
-                    await self._hooks.emit(EventType.LLM_BEFORE, ctx)
-                    messages = ctx.messages
+                    response = await pipeline.run(
+                        ctx,
+                        lambda c: self.llm.chat(c.input, tools=tool_defs),
+                    )
                 except HookAbort as abort:
                     assistant_msg = Message(role="assistant", content=abort.reason)
                     messages.append(assistant_msg)
                     await self._persist_messages(messages[1:])
                     result = abort.reason
-                    if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
-                        end_ctx = AgentEndContext(prompt=prompt, result=result)
-                        await self._emit_after(EventType.AGENT_END, end_ctx)
-                        result = end_ctx.result
+                    result = await self._run_agent_end_pipeline(run_id, prompt, result)
                     return result
+            else:
+                response: LLMResponse = await self.llm.chat(
+                    messages, tools=tool_defs
+                )
 
-            response: LLMResponse = await self.llm.chat(
-                messages, tools=tool_defs
-            )
+            # ---- after_llm pipeline ----
+            if self._hook_manager and self._hook_manager.has_hooks("after_llm"):
+                ctx = HookContext(
+                    agent_id="react_agent",
+                    run_id=run_id,
+                    event_name="after_llm",
+                    input=messages,
+                    output=response,
+                )
+                pipeline = self._hook_manager.build_pipeline("after_llm")
+                try:
+                    updated = await pipeline.run(ctx, _identity)
+                    response = updated
+                except HookAbort:
+                    logger.warning("HookAbort raised in after_llm — ignored.")
 
-            if self._hooks and self._hooks.has_hooks(EventType.LLM_AFTER):
-                ctx = LLMAfterContext(messages=messages, response=response)
-                await self._emit_after(EventType.LLM_AFTER, ctx)
-                response = ctx.response
-
-            # If the LLM produced a final answer (no tool calls), we're done.
+            # ---- No tool calls → final answer ----
             if not response.tool_calls:
                 assistant_msg = Message(
                     role="assistant",
@@ -244,13 +318,10 @@ class ReActAgent(BaseAgent):
                 messages.append(assistant_msg)
                 await self._persist_messages(messages[1:])  # skip system prompt
                 result = response.content or ""
-                if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
-                    end_ctx = AgentEndContext(prompt=prompt, result=result)
-                    await self._emit_after(EventType.AGENT_END, end_ctx)
-                    result = end_ctx.result
+                result = await self._run_agent_end_pipeline(run_id, prompt, result)
                 return result
 
-            # Append the assistant message (with tool calls) then tool results.
+            # ---- Tool execution ----
             assistant_msg = Message(
                 role="assistant",
                 content=response.content or "",
@@ -259,23 +330,28 @@ class ReActAgent(BaseAgent):
             )
             messages.append(assistant_msg)
 
-            tool_messages = await self._execute_tool_calls(response.tool_calls)
+            tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
             messages.extend(tool_messages)
 
         result = "Agent reached maximum iterations without a final answer."
-        if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
-            end_ctx = AgentEndContext(prompt=prompt, result=result)
-            await self._emit_after(EventType.AGENT_END, end_ctx)
-            result = end_ctx.result
+        result = await self._run_agent_end_pipeline(run_id, prompt, result)
         return result
 
     async def stream(self, prompt: str) -> AsyncIterator[str]:
         """Stream the ReAct loop, yielding intermediate outputs."""
-        if self._hooks and self._hooks.has_hooks(EventType.AGENT_START):
-            ctx = AgentStartContext(prompt=prompt)
+        run_id = str(uuid.uuid4())
+
+        # ---- agent_start pipeline ----
+        if self._hook_manager and self._hook_manager.has_hooks("agent_start"):
+            ctx = HookContext(
+                agent_id="react_agent",
+                run_id=run_id,
+                event_name="agent_start",
+                input=prompt,
+            )
+            pipeline = self._hook_manager.build_pipeline("agent_start")
             try:
-                await self._hooks.emit(EventType.AGENT_START, ctx)
-                prompt = ctx.prompt
+                prompt = await pipeline.run(ctx, _return_input)
             except HookAbort as abort:
                 yield abort.reason
                 return
@@ -297,23 +373,43 @@ class ReActAgent(BaseAgent):
                         Message(role="user", content=prompt),
                     ]
 
-            if self._hooks and self._hooks.has_hooks(EventType.LLM_BEFORE):
-                ctx = LLMBeforeContext(messages=messages)
+            # ---- before_llm pipeline ----
+            if self._hook_manager and self._hook_manager.has_hooks("before_llm"):
+                ctx = HookContext(
+                    agent_id="react_agent",
+                    run_id=run_id,
+                    event_name="before_llm",
+                    input=messages,
+                )
+                pipeline = self._hook_manager.build_pipeline("before_llm")
                 try:
-                    await self._hooks.emit(EventType.LLM_BEFORE, ctx)
-                    messages = ctx.messages
+                    response = await pipeline.run(
+                        ctx,
+                        lambda c: self.llm.chat(c.input, tools=tool_defs),
+                    )
                 except HookAbort as abort:
                     yield abort.reason
                     return
+            else:
+                response: LLMResponse = await self.llm.chat(
+                    messages, tools=tool_defs
+                )
 
-            response: LLMResponse = await self.llm.chat(
-                messages, tools=tool_defs
-            )
-
-            if self._hooks and self._hooks.has_hooks(EventType.LLM_AFTER):
-                ctx = LLMAfterContext(messages=messages, response=response)
-                await self._emit_after(EventType.LLM_AFTER, ctx)
-                response = ctx.response
+            # ---- after_llm pipeline ----
+            if self._hook_manager and self._hook_manager.has_hooks("after_llm"):
+                ctx = HookContext(
+                    agent_id="react_agent",
+                    run_id=run_id,
+                    event_name="after_llm",
+                    input=messages,
+                    output=response,
+                )
+                pipeline = self._hook_manager.build_pipeline("after_llm")
+                try:
+                    updated = await pipeline.run(ctx, _identity)
+                    response = updated
+                except HookAbort:
+                    logger.warning("HookAbort raised in after_llm — ignored.")
 
             if response.content:
                 yield response.content
@@ -326,9 +422,9 @@ class ReActAgent(BaseAgent):
                 )
                 messages.append(assistant_msg)
                 await self._persist_messages(messages[1:])
-                if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
-                    end_ctx = AgentEndContext(prompt=prompt, result=response.content or "")
-                    await self._emit_after(EventType.AGENT_END, end_ctx)
+                await self._run_agent_end_pipeline(
+                    run_id, prompt, response.content or ""
+                )
                 return
 
             # Execute tools and yield observation.
@@ -340,12 +436,11 @@ class ReActAgent(BaseAgent):
             )
             messages.append(assistant_msg)
 
-            tool_messages = await self._execute_tool_calls(response.tool_calls)
+            tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
             for tm in tool_messages:
                 yield f"\n[Observation] {tm.content}\n"
                 messages.append(tm)
 
         final = "Agent reached maximum iterations without a final answer."
         yield f"\n{final}"
-        if self._hooks and self._hooks.has_hooks(EventType.AGENT_END):
-            await self._emit_after(EventType.AGENT_END, AgentEndContext(prompt=prompt, result=final))
+        await self._run_agent_end_pipeline(run_id, prompt, final)

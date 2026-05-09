@@ -6,7 +6,8 @@ from zero_agent import (
     BashTool,
     CalculatorTool,
     EditFileTool,
-    HookRegistry,
+    HookContext,
+    HookManager,
     OpenAILLM,
     ReActAgent,
     ReadFileTool,
@@ -15,13 +16,6 @@ from zero_agent import (
     WriteFileTool,
     SkillRegistry,
     TaskTool,
-)
-from zero_agent.hooks.types import (
-    AgentEndContext,
-    AgentStartContext,
-    EventType,
-    ToolAfterContext,
-    ToolBeforeContext,
 )
 
 # Load environment variables from .env file if present
@@ -35,60 +29,39 @@ def _truncate(text: str, max_len: int) -> str:
     return text[:max_len] + "..."
 
 
-def _make_hooks() -> HookRegistry:
-    """Build a HookRegistry with example hooks demonstrating all features."""
+def _make_hooks() -> HookManager:
+    """Build a HookManager with example hooks demonstrating all features."""
 
-    hooks = HookRegistry()
+    manager = HookManager()
 
     # ---- observer (logging / monitoring) — triggered on agent lifecycle events ----
 
-    # Event: agent_start — fires when agent.run() is called, before any LLM call.
-    # Before-hook: can modify ctx.prompt or raise HookAbort to cancel the run.
-    @hooks.on(EventType.AGENT_START)
-    async def log_start(ctx: AgentStartContext):
-        print(f"user prompt: {_truncate(ctx.prompt, 500)}")
+    @manager.on("agent_start")
+    async def log_start(ctx: HookContext):
+        print(f"user prompt: {_truncate(ctx.input, 500)}")
 
-    # Event: tool_after — fires after a tool executes successfully.
-    # After-hook: can modify ctx.result to transform the tool output seen by the LLM.
-    @hooks.on(EventType.TOOL_AFTER)
-    async def log_tool(ctx: ToolAfterContext):
-        print(f"{_truncate(ctx.result, 600)}")
+    @manager.on("after_tool")
+    async def log_tool(ctx: HookContext):
+        print(f"{_truncate(ctx.output, 600)}")
 
-    # Event: agent_end — fires when the agent produces a final answer.
-    # After-hook: can modify ctx.result, which is read back and returned to the caller.
-    @hooks.on(EventType.AGENT_END)
-    async def log_end(ctx: AgentEndContext):
-        print(f"agent output: {_truncate(ctx.result, 800)}")
+    @manager.on("agent_end")
+    async def log_end(ctx: HookContext):
+        print(f"agent output: {_truncate(ctx.output, 800)}")
 
-    # Event: tool_before — fires before each tool execution.
-    # Before-hook: can modify ctx.arguments, ctx.tool_name, or raise HookAbort to skip.
-    @hooks.on(EventType.TOOL_BEFORE)
-    async def log_tool_before(ctx: ToolBeforeContext):
-        print(f"{ctx.tool_name}: ({ctx.arguments})")
+    @manager.on("before_tool")
+    async def log_tool_before(ctx: HookContext):
+        tool_name = ctx.state.get("tool_name", "?")
+        print(f"{tool_name}: ({ctx.input})")
 
     # ---- mutation — modify context fields to influence behavior ----
 
-    # Event: tool_before — fires before each tool execution.
-    # Before-hook: can modify ctx.arguments, ctx.tool_name, or raise HookAbort to skip.
-    @hooks.on(EventType.TOOL_BEFORE)
-    async def sanitize_args(ctx: ToolBeforeContext):
+    @manager.on("before_tool")
+    async def sanitize_args(ctx: HookContext):
         """Strip whitespace from expression arguments."""
-        if "expression" in ctx.arguments:
-            ctx.arguments["expression"] = ctx.arguments["expression"].strip()
+        if isinstance(ctx.input, dict) and "expression" in ctx.input:
+            ctx.input["expression"] = ctx.input["expression"].strip()
 
-    # ---- HookAbort — cancel an action in a before-hook ----
-    # Uncomment to try: raises HookAbort when messages exceed threshold,
-    # returning the reason string as the agent's final answer.
-    #
-    # Event: llm_before — fires before each LLM chat completion.
-    # Before-hook: can modify ctx.messages or raise HookAbort to skip the LLM call.
-    # from zero_agent import HookAbort
-    # @hooks.on(EventType.LLM_BEFORE)
-    # async def guard_content_length(ctx: LLMBeforeContext):
-    #     if len(ctx.messages) > 50:
-    #         raise HookAbort("Conversation too long, stopping early.")
-
-    return hooks
+    return manager
 
 
 async def main() -> None:
@@ -102,10 +75,10 @@ async def main() -> None:
     tools.register(WriteFileTool())
     tools.register(TaskTool(llm=llm, tool_registry=tools))
 
-    hooks = _make_hooks()
+    hook_manager = _make_hooks()
     skill = SkillRegistry()
 
-    agent = ReActAgent(llm=llm, tools=tools, hooks=hooks, skill_registry=skill)
+    agent = ReActAgent(llm=llm, tools=tools, hook_manager=hook_manager, skill_registry=skill)
     await agent.run(
         "请完成以下任务:\n"
         "1. 用一个子 agent 探索当前项目的目录结构，列出 src/ 下所有模块\n"

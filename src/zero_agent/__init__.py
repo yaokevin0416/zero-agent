@@ -3,17 +3,15 @@
 from zero_agent.agent import AgentRegistry, BaseAgent, BUILTIN_SUBAGENTS, ReActAgent, SubAgent, SubAgentLoader, TaskTool
 from zero_agent.context import ContextCompactor
 from zero_agent.hooks import (
-    AgentEndContext,
-    AgentStartContext,
-    Context,
-    EventType,
+    AgentInterrupted,
     HookAbort,
-    HookRegistry,
-    LLMAfterContext,
-    LLMBeforeContext,
-    ToolAfterContext,
-    ToolBeforeContext,
-    ToolErrorContext,
+    HookContext,
+    HookManager,
+    HookPipeline,
+    HookRegistration,
+    InterruptMiddleware,
+    LoggingMiddleware,
+    MiddlewareHook,
 )
 from zero_agent.llm import BaseLLM, OpenAILLM, LLMResponse, Message, ToolCall, ToolDefinition, Usage
 from zero_agent.memory import BaseMemory, ConversationMemory
@@ -39,17 +37,15 @@ __all__ = [
     "SubAgentLoader",
     "TaskTool",
     # Hooks
-    "AgentEndContext",
-    "AgentStartContext",
-    "Context",
-    "EventType",
+    "AgentInterrupted",
     "HookAbort",
-    "HookRegistry",
-    "LLMAfterContext",
-    "LLMBeforeContext",
-    "ToolAfterContext",
-    "ToolBeforeContext",
-    "ToolErrorContext",
+    "HookContext",
+    "HookManager",
+    "HookPipeline",
+    "HookRegistration",
+    "InterruptMiddleware",
+    "LoggingMiddleware",
+    "MiddlewareHook",
     # LLM
     "BaseLLM",
     "OpenAILLM",

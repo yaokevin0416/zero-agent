@@ -138,7 +138,7 @@ class TaskTool(BaseTool):
             llm=self._llm,
             tools=tools,
             system_prompt=config.system_prompt,
-            hooks=None,
+            hook_manager=None,
         )
 
     async def execute(
