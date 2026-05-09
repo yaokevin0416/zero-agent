@@ -61,7 +61,7 @@ class ToolErrorContext:
     tool_call_id: str
 
 
-Context = (
+type Context = (
     AgentStartContext
     | AgentEndContext
     | LLMBeforeContext
