@@ -1,20 +1,27 @@
-"""Two-layer context compression module.
+"""Context compaction middleware for the hook pipeline.
 
-Layer 1 (Micro):  Replace old tool results with placeholders before each LLM call.
-Layer 2 (Summary): When estimated tokens exceed threshold, save full conversation
-                   to disk and replace with LLM-generated summary.
+Registered as a ``before_llm`` hook, this middleware estimates token
+usage and applies two layers of compaction when the context window
+is exceeded:
+
+Layer 1 (Micro): Replace old tool results with a placeholder.
+Layer 2 (Summary): Generate an LLM summary, save full conversation
+                   to disk, and replace memory with the summary.
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Awaitable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from zero_agent.config import settings
+from zero_agent.hooks.base import MiddlewareHook
+from zero_agent.hooks.context import HookContext
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import Message
-from zero_agent.memory.base import BaseMemory
 from zero_agent.memory.conversation import ConversationMemory
 
 SUMMARY_SYSTEM_PROMPT = """\
@@ -45,17 +52,27 @@ conversation must be captured.
 PLACEHOLDER = "[Previous tool result omitted — see context summary]"
 
 
-class ContextCompactor:
-    """Two-layer context compression manager."""
+class CompactionMiddleware(MiddlewareHook):
+    """Two-layer context compaction as a ``before_llm`` middleware.
+
+    Usage::
+
+        manager.register(
+            "before_llm",
+            CompactionMiddleware(llm=llm, micro_rounds=3),
+            name="compaction", priority=50,
+        )
+
+    ``system_prompt`` and ``prompt`` must be provided via
+    ``ctx.metadata`` — ReActAgent does this automatically.
+    """
 
     def __init__(
         self,
         llm: BaseLLM,
-        memory: BaseMemory,
         micro_rounds: int = 3,
     ) -> None:
         self._llm = llm
-        self._memory = memory
         self._micro_rounds = micro_rounds
 
         from zero_agent.agent.react import ReActAgent
@@ -67,18 +84,39 @@ class ContextCompactor:
             max_iterations=1,
         )
 
+    async def handle(
+        self,
+        ctx: HookContext,
+        next_call: Callable[[HookContext], Awaitable[Any]],
+    ) -> Any:
+        if ctx.event_name != "before_llm":
+            return await next_call(ctx)
+
+        messages: list[Message] = ctx.input
+        if not messages:
+            return await next_call(ctx)
+
+        if await self._should_compact(messages):
+            messages = self._micro_compact(messages)
+            ctx.input = messages
+
+            if await self._should_compact(messages):
+                await self._summary_compact(ctx)
+
+        return await next_call(ctx)
+
     # ------------------------------------------------------------------
     # Layer 1: Micro Compact
     # ------------------------------------------------------------------
 
-    def micro_compact(self, messages: list[Message]) -> list[Message]:
+    def _micro_compact(self, messages: list[Message]) -> list[Message]:
         """Replace tool results older than ``micro_rounds`` with a placeholder.
 
-        A "round" is: one assistant message (with tool_calls) + its immediately
-        following tool messages.  Tool results whose tool name appears in
-        ``MICRO_COMPACT_PRESERVE_TOOLS`` are never replaced.
+        A "round" is: one assistant message (with tool_calls) + its
+        immediately following tool messages.  Tool results whose tool name
+        appears in ``MICRO_COMPACT_PRESERVE_TOOLS`` are never replaced.
         """
-        if not messages or self._micro_rounds <= 0:
+        if self._micro_rounds <= 0:
             return messages
 
         preserve = set(settings.micro_compact_preserve_tools)
@@ -112,12 +150,12 @@ class ContextCompactor:
         return result
 
     # ------------------------------------------------------------------
-    # Layer 2: Auto Compact
+    # Layer 2: Summary Compact
     # ------------------------------------------------------------------
 
     @staticmethod
     def _estimate_tokens(messages: list[Message]) -> int:
-        """Rough token estimation: total character count ÷ 4 (conservative lower bound)."""
+        """Rough token estimation: total character count ÷ 4."""
         total = 0
         for m in messages:
             total += len(m.content or "")
@@ -125,36 +163,33 @@ class ContextCompactor:
                 total += len(tc.arguments or "")
         return total // 4
 
-    async def should_compact(self, messages: list[Message]) -> bool:
+    async def _should_compact(self, messages: list[Message]) -> bool:
         """Return True if the estimated token count exceeds the threshold."""
         window = await self._llm.get_context_window()
         threshold = int(window * settings.compact_threshold)
         return self._estimate_tokens(messages) > threshold
 
-    # ------------------------------------------------------------------
-    # Layer 2: Summary Compact
-    # ------------------------------------------------------------------
-
-    async def summary_compact(self, messages: list[Message]) -> tuple[list[Message], str]:
-        """Execute the full compaction pipeline.
-
-        Returns a tuple of (new_messages, summary_text).
-        """
+    async def _summary_compact(self, ctx: HookContext) -> None:
+        """Generate summary, save to disk, and rewrite ctx.input."""
+        messages: list[Message] = ctx.input
         summary = await self._generate_summary(messages)
-
         filepath = self._save_to_disk(messages, summary)
 
-        await self._memory.clear()
         system_msg = Message(
             role="system",
             content=f"## Context Summary (full log: {filepath})\n\n{summary}",
         )
-        await self._memory.add(system_msg)
 
-        return [system_msg], summary
+        user_msg = Message(role="user", content=ctx.metadata["prompt"])
+        system_prompt = ctx.metadata.get("system_prompt", "")
+        ctx.input = [
+            Message(role="system", content=system_prompt),
+            system_msg,
+            user_msg,
+        ]
 
     async def _generate_summary(self, messages: list[Message]) -> str:
-        """Generate a structured summary using the dedicated summary agent."""
+        """Generate a structured summary using the summary agent."""
         await self._summary_agent.memory.clear()
         for msg in messages:
             if msg.role in ("user", "assistant", "tool"):
@@ -165,7 +200,8 @@ class ContextCompactor:
             "in the exact Markdown format specified in your instructions."
         )
 
-    def _save_to_disk(self, messages: list[Message], summary: str) -> str:
+    @staticmethod
+    def _save_to_disk(messages: list[Message], summary: str) -> str:
         """Serialize the full conversation to disk, return the file path."""
         storage_dir = Path(settings.conversation_storage_dir)
         storage_dir.mkdir(parents=True, exist_ok=True)

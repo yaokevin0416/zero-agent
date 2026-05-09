@@ -1,9 +1,9 @@
 """zero-agent: An extensible AI Agent framework."""
 
 from zero_agent.agent import AgentRegistry, BaseAgent, BUILTIN_SUBAGENTS, ReActAgent, SubAgent, SubAgentLoader, TaskTool
-from zero_agent.context import ContextCompactor
 from zero_agent.hooks import (
     AgentInterrupted,
+    CompactionMiddleware,
     HookAbort,
     HookContext,
     HookErrorPolicy,
@@ -43,6 +43,7 @@ __all__ = [
     "TaskTool",
     # Hooks
     "AgentInterrupted",
+    "CompactionMiddleware",
     "HookAbort",
     "HookContext",
     "HookErrorPolicy",
@@ -82,6 +83,4 @@ __all__ = [
     "SkillLoader",
     "SkillRegistry",
     "SkillTool",
-    # Context
-    "ContextCompactor",
 ]

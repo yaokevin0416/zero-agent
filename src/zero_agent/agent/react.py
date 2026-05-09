@@ -7,7 +7,6 @@ from collections.abc import AsyncIterator
 
 from zero_agent.agent.base import BaseAgent
 from zero_agent.config import settings
-from zero_agent.context.compactor import ContextCompactor
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import HookAbort
 from zero_agent.hooks.manager import HookManager
@@ -54,7 +53,6 @@ class ReActAgent(BaseAgent):
         max_iterations: int | None = None,
         hook_manager: HookManager | None = None,
         skill_registry: SkillRegistry | None = None,
-        compactor: ContextCompactor | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools or ToolRegistry()
@@ -77,7 +75,6 @@ class ReActAgent(BaseAgent):
             self.tools.register(SkillTool(skill_registry))
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hook_manager = hook_manager or HookManager()
-        self._compactor = compactor
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -213,25 +210,13 @@ class ReActAgent(BaseAgent):
         tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
-            # ---- Layer 1 + 2: Micro Compact + Summary Compact ----
-            if self._compactor and await self._compactor.should_compact(
-                messages
-            ):
-                messages = self._compactor.micro_compact(messages)
-                if await self._compactor.should_compact(messages):
-                    messages, _ = await self._compactor.summary_compact(messages)
-                    messages = [
-                        Message(role="system", content=self.system_prompt),
-                        *messages,
-                        Message(role="user", content=prompt),
-                    ]
-
             # ---- before_llm pipeline ----
             ctx = HookContext(
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="before_llm",
                 input=messages,
+                metadata={"system_prompt": self.system_prompt, "prompt": prompt},
             )
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
@@ -239,6 +224,7 @@ class ReActAgent(BaseAgent):
                     ctx,
                     lambda c: self.llm.chat(c.input, tools=tool_defs),
                 )
+                messages = ctx.input
             except HookAbort as abort:
                 assistant_msg = Message(role="assistant", content=abort.reason)
                 messages.append(assistant_msg)
@@ -313,25 +299,13 @@ class ReActAgent(BaseAgent):
         tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
-            # ---- Layer 1 + 2: Micro Compact + Summary Compact ----
-            if self._compactor and await self._compactor.should_compact(
-                messages
-            ):
-                messages = self._compactor.micro_compact(messages)
-                if await self._compactor.should_compact(messages):
-                    messages, _ = await self._compactor.summary_compact(messages)
-                    messages = [
-                        Message(role="system", content=self.system_prompt),
-                        *messages,
-                        Message(role="user", content=prompt),
-                    ]
-
             # ---- before_llm pipeline ----
             ctx = HookContext(
                 agent_id="react_agent",
                 run_id=run_id,
                 event_name="before_llm",
                 input=messages,
+                metadata={"system_prompt": self.system_prompt, "prompt": prompt},
             )
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
@@ -339,6 +313,7 @@ class ReActAgent(BaseAgent):
                     ctx,
                     lambda c: self.llm.chat(c.input, tools=tool_defs),
                 )
+                messages = ctx.input
             except HookAbort as abort:
                 yield abort.reason
                 return
