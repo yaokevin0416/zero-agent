@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 import tempfile
 from pathlib import Path
 
@@ -50,8 +51,8 @@ class MockLLM(BaseLLM):
         self._call_index += 1
         return resp
 
-    async def chat_stream(self, messages: list[Message], **kwargs):
-        raise NotImplementedError
+    async def chat_stream(self, messages: list[Message], *, tools: list[ToolDefinition] | None = None) -> AsyncIterator[LLMResponse]:
+        yield await self.chat(messages, tools=tools)
 
     async def get_context_window(self) -> int:
         return 128000

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator
 
 from openai import AsyncOpenAI
@@ -150,15 +149,61 @@ class OpenAILLM(BaseLLM):
         if openai_tools is not None:
             kwargs["tools"] = openai_tools
 
+        accumulated_tool_calls: dict[int, dict] = {}
+
         stream = await self._client.chat.completions.create(**kwargs)
         async for chunk in stream:
-            if chunk.choices:
-                choice = chunk.choices[0]
-                content = choice.delta.content if choice.delta.content else None
-                yield LLMResponse(
-                    content=content,
-                    finish_reason=choice.finish_reason or "",
+            if not chunk.choices:
+                continue
+            choice = chunk.choices[0]
+            delta = choice.delta
+
+            content = delta.content if delta.content else None
+
+            if delta.tool_calls:
+                for tc_delta in delta.tool_calls:
+                    idx = tc_delta.index
+                    if idx not in accumulated_tool_calls:
+                        accumulated_tool_calls[idx] = {"id": "", "name": "", "arguments": ""}
+                    acc = accumulated_tool_calls[idx]
+                    if tc_delta.id:
+                        acc["id"] = tc_delta.id
+                    if tc_delta.function:
+                        if tc_delta.function.name:
+                            acc["name"] = tc_delta.function.name
+                        if tc_delta.function.arguments:
+                            acc["arguments"] += tc_delta.function.arguments
+
+            finish_reason = choice.finish_reason or ""
+
+            final_tool_calls: list[ToolCall] | None = None
+            if finish_reason and accumulated_tool_calls:
+                final_tool_calls = [
+                    ToolCall(
+                        id=acc["id"],
+                        name=acc["name"],
+                        arguments=acc["arguments"],
+                    )
+                    for acc in accumulated_tool_calls.values()
+                ]
+
+            usage = None
+            if chunk.usage:
+                usage = Usage(
+                    prompt_tokens=chunk.usage.prompt_tokens,
+                    completion_tokens=chunk.usage.completion_tokens,
+                    total_tokens=chunk.usage.total_tokens,
                 )
+
+            reasoning_content = getattr(delta, "reasoning_content", None) or None
+
+            yield LLMResponse(
+                content=content,
+                tool_calls=final_tool_calls,
+                finish_reason=finish_reason,
+                usage=usage,
+                reasoning_content=reasoning_content,
+            )
 
     async def get_context_window(self) -> int:
         return settings.context_window_tokens

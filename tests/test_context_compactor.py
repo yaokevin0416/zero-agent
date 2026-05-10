@@ -36,8 +36,8 @@ class MockLLM(BaseLLM):
         self._idx += 1
         return resp
 
-    async def chat_stream(self, messages: list[Message], **kwargs):
-        raise NotImplementedError
+    async def chat_stream(self, messages: list[Message], *, tools: list[ToolDefinition] | None = None):
+        yield await self.chat(messages, tools=tools)
 
     async def get_context_window(self) -> int:
         return self._context_window
@@ -442,7 +442,8 @@ class TestReActAgentCompactor:
 
         agent = ReActAgent(llm=llm, tools=tools, memory=memory, hook_manager=hook_manager)
         result = await agent.run("Calculate many things")
-        assert result == "All done."
+        assert result.endswith("All done.")
+        assert "[Observation] 2" in result
 
     @pytest.mark.asyncio
     async def test_auto_compact_triggers(self, tmp_path, monkeypatch) -> None:

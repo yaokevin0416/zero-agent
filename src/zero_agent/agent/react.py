@@ -190,104 +190,6 @@ class ReActAgent(BaseAgent):
     # Public API
     # ------------------------------------------------------------------
 
-    async def run(self, prompt: str) -> str:
-        """Run the ReAct loop and return the final text answer."""
-        run_id = str(uuid.uuid4())
-        agent_state = AgentState(
-            system_prompt=self.system_prompt,
-            prompt=prompt,
-            run_id=run_id,
-        )
-
-        # ---- agent_start pipeline ----
-        ctx = HookContext(
-            agent_id="react_agent",
-            run_id=run_id,
-            event_name="agent_start",
-            input=prompt,
-            agent_state=agent_state,
-        )
-        pipeline = self._hook_manager.build_pipeline("agent_start")
-        try:
-            prompt = await pipeline.run(ctx, _return_input)
-            agent_state.prompt = prompt
-        except HookAbort as abort:
-            return abort.reason
-
-        agent_state.messages = await self._build_messages(agent_state.prompt)
-        tool_defs = self._tool_definitions()
-
-        for _ in range(self.max_iterations):
-            # ---- before_llm pipeline ----
-            ctx = HookContext(
-                agent_id="react_agent",
-                run_id=run_id,
-                event_name="before_llm",
-                input=agent_state.messages,
-                agent_state=agent_state,
-            )
-            pipeline = self._hook_manager.build_pipeline("before_llm")
-            try:
-                response: LLMResponse = await pipeline.run(
-                    ctx,
-                    lambda c: self.llm.chat(c.input, tools=tool_defs),
-                )
-            except HookAbort as abort:
-                agent_state.messages.append(
-                    Message(role="assistant", content=abort.reason)
-                )
-                await self._persist_messages(agent_state.messages[1:])
-                result = abort.reason
-                result = await self._run_agent_end_pipeline(run_id, prompt, result)
-                return result
-
-            # ---- after_llm pipeline ----
-            ctx = HookContext(
-                agent_id="react_agent",
-                run_id=run_id,
-                event_name="after_llm",
-                input=agent_state.messages,
-                output=response,
-                agent_state=agent_state,
-            )
-            pipeline = self._hook_manager.build_pipeline("after_llm")
-            try:
-                updated = await pipeline.run(ctx, _identity)
-                response = updated
-            except HookAbort:
-                logger.warning("HookAbort raised in after_llm — ignored.")
-
-            # ---- No tool calls → final answer ----
-            if not response.tool_calls:
-                agent_state.messages.append(
-                    Message(
-                        role="assistant",
-                        content=response.content or "",
-                        reasoning_content=response.reasoning_content,
-                    )
-                )
-                await self._persist_messages(agent_state.messages[1:])
-                result = response.content or ""
-                result = await self._run_agent_end_pipeline(run_id, prompt, result)
-                return result
-
-            # ---- Tool execution ----
-            agent_state.messages.append(
-                Message(
-                    role="assistant",
-                    content=response.content or "",
-                    tool_calls=response.tool_calls,
-                    reasoning_content=response.reasoning_content,
-                )
-            )
-
-            tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
-            agent_state.messages.extend(tool_messages)
-
-        result = "Agent reached maximum iterations without a final answer."
-        result = await self._run_agent_end_pipeline(run_id, prompt, result)
-        return result
-
     async def stream(self, prompt: str) -> AsyncIterator[str]:
         """Stream the ReAct loop, yielding intermediate outputs."""
         run_id = str(uuid.uuid4())
@@ -317,7 +219,7 @@ class ReActAgent(BaseAgent):
         tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
-            # ---- before_llm pipeline ----
+            # ---- before_llm pipeline (message modification only) ----
             ctx = HookContext(
                 agent_id="react_agent",
                 run_id=run_id,
@@ -327,13 +229,40 @@ class ReActAgent(BaseAgent):
             )
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
-                response: LLMResponse = await pipeline.run(
-                    ctx,
-                    lambda c: self.llm.chat(c.input, tools=tool_defs),
-                )
+                messages = await pipeline.run(ctx, _return_input)
             except HookAbort as abort:
                 yield abort.reason
                 return
+
+            # ---- Streaming LLM call ----
+            accumulated_parts: list[str] = []
+            tool_calls: list[ToolCall] | None = None
+            finish_reason = ""
+            usage = None
+            reasoning_content = None
+
+            async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
+                if chunk.content:
+                    yield chunk.content
+                    accumulated_parts.append(chunk.content)
+                if chunk.tool_calls:
+                    tool_calls = chunk.tool_calls
+                if chunk.finish_reason:
+                    finish_reason = chunk.finish_reason
+                if chunk.usage:
+                    usage = chunk.usage
+                if chunk.reasoning_content:
+                    reasoning_content = chunk.reasoning_content
+
+            accumulated_content = "".join(accumulated_parts)
+
+            response = LLMResponse(
+                content=accumulated_content or None,
+                tool_calls=tool_calls,
+                finish_reason=finish_reason,
+                usage=usage,
+                reasoning_content=reasoning_content,
+            )
 
             # ---- after_llm pipeline ----
             ctx = HookContext(
@@ -351,24 +280,6 @@ class ReActAgent(BaseAgent):
             except HookAbort:
                 logger.warning("HookAbort raised in after_llm — ignored.")
 
-            if response.content:
-                chunk_ctx = HookContext(
-                    agent_id="react_agent",
-                    run_id=run_id,
-                    event_name="on_llm_chunk",
-                    input=agent_state.messages,
-                    output=response,
-                    agent_state=agent_state,
-                )
-                pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
-                try:
-                    result = await pipeline.run(chunk_ctx, _identity)
-                    chunk_text = result.content if hasattr(result, "content") else result
-                    yield chunk_text or ""
-                except HookAbort:
-                    logger.warning("HookAbort raised in on_llm_chunk — ignored.")
-                    yield response.content
-
             if not response.tool_calls:
                 agent_state.messages.append(
                     Message(
@@ -378,12 +289,9 @@ class ReActAgent(BaseAgent):
                     )
                 )
                 await self._persist_messages(agent_state.messages[1:])
-                await self._run_agent_end_pipeline(
-                    run_id, prompt, response.content or ""
-                )
+                await self._run_agent_end_pipeline(run_id, prompt, response.content or "")
                 return
 
-            # Execute tools and yield observation.
             agent_state.messages.append(
                 Message(
                     role="assistant",
@@ -399,5 +307,5 @@ class ReActAgent(BaseAgent):
                 agent_state.messages.append(tm)
 
         final = "Agent reached maximum iterations without a final answer."
+        final = await self._run_agent_end_pipeline(run_id, prompt, final)
         yield f"\n{final}"
-        await self._run_agent_end_pipeline(run_id, prompt, final)
