@@ -233,6 +233,22 @@ class ReActAgent(BaseAgent):
             reasoning_active = False
 
             async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
+                if self._hook_manager.has_hooks("on_llm_chunk"):
+                    chunk_ctx = HookContext(
+                        agent_id="react_agent",
+                        run_id=run_id,
+                        event_name="on_llm_chunk",
+                        input=agent_state.messages,
+                        output=chunk,
+                        agent_state=agent_state,
+                    )
+                    chunk_pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
+                    try:
+                        updated = await chunk_pipeline.run(chunk_ctx, _identity)
+                        chunk = updated
+                    except HookAbort:
+                        continue
+
                 if chunk.reasoning_content:
                     if not reasoning_active:
                         yield "[Thinking]\n"
