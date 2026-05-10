@@ -128,12 +128,14 @@ class ReActAgent(BaseAgent):
             ctx.event_name = "tool_error"
             ctx.output = error_msg
             ctx.state["error"] = exc
-            await self._run_after_pipeline("tool_error", ctx, scope=tool_scope)
+            pipeline = self._hook_manager.build_pipeline("tool_error", scope=tool_scope)
+            await pipeline.run(ctx, _identity)
             output = ctx.output
         else:
             ctx.event_name = "after_tool"
             ctx.output = output
-            await self._run_after_pipeline("after_tool", ctx, scope=tool_scope)
+            pipeline = self._hook_manager.build_pipeline("after_tool", scope=tool_scope)
+            await pipeline.run(ctx, _identity)
             output = ctx.output
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
@@ -143,13 +145,6 @@ class ReActAgent(BaseAgent):
         for msg in messages:
             if msg.role in ("user", "assistant", "tool"):
                 await self.memory.add(msg)
-
-    async def _run_after_pipeline(
-        self, event: str, ctx: HookContext, *, scope: str | None = None
-    ) -> None:
-        """Run an after-event pipeline."""
-        pipeline = self._hook_manager.build_pipeline(event, scope=scope)
-        await pipeline.run(ctx, _identity)
 
     async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
         """Run the agent_end pipeline and return the (possibly modified) result."""
