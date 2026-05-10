@@ -1,6 +1,6 @@
 """Context compaction middleware for the hook pipeline.
 
-Registered as a ``before_llm`` hook, this middleware estimates token
+Registered as an ``on_llm_call`` hook, this middleware estimates token
 usage and applies two layers of compaction when the context window
 is exceeded:
 
@@ -53,12 +53,12 @@ PLACEHOLDER = "[Previous tool result omitted — see context summary]"
 
 
 class CompactionMiddleware(MiddlewareHook):
-    """Two-layer context compaction as a ``before_llm`` middleware.
+    """Two-layer context compaction as an ``on_llm_call`` middleware.
 
     Usage::
 
         manager.register(
-            "before_llm",
+            "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=3),
             name="compaction", priority=50,
         )
@@ -89,7 +89,7 @@ class CompactionMiddleware(MiddlewareHook):
         ctx: HookContext,
         next_call: Callable[[HookContext], Awaitable[Any]],
     ) -> Any:
-        if ctx.event_name != "before_llm":
+        if ctx.event_name != "on_llm_call":
             return await next_call(ctx)
 
         messages: list[Message] = ctx.messages

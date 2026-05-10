@@ -18,7 +18,7 @@ class InterruptMiddleware(MiddlewareHook):
 
         token = InterruptToken()
         interrupt_mw = InterruptMiddleware(token)
-        manager.register("before_llm", interrupt_mw, name="interrupt")
+        manager.register("on_llm_call", interrupt_mw, name="interrupt")
 
         # Later, from another coroutine:
         token.interrupt(reason="user cancelled")

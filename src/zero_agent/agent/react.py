@@ -41,8 +41,10 @@ class ReActAgent(BaseAgent):
     3. **Observation**: Feed the tool result back to the LLM.
     4. Repeat until the LLM produces a final answer (no tool call).
 
-    Hook pipelines wrap LLM and tool lifecycle events (before/after)
-    via :class:`HookManager`.
+    Hook pipelines wrap LLM and tool lifecycle events
+    via :class:`HookManager`. Middleware registered on
+    ``on_llm_call`` / ``on_tool_call`` can run before and after
+    the actual operation via the onion-model pipeline.
     """
 
     def __init__(
@@ -99,7 +101,7 @@ class ReActAgent(BaseAgent):
         return defs if defs else None
 
     async def _execute_tool_call(self, tc: ToolCall, run_id: str) -> Message:
-        """Execute a single tool call wrapped in before/after/error pipelines."""
+        """Execute a single tool call wrapped in ``on_tool_call`` pipeline."""
         try:
             kwargs = json.loads(tc.arguments)
         except json.JSONDecodeError as exc:
@@ -111,11 +113,11 @@ class ReActAgent(BaseAgent):
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
-            event_name="before_tool",
+            event_name="on_tool_call",
             input=kwargs,
             state={"tool_name": tool_name, "tool_call_id": tc.id},
         )
-        pipeline = self._hook_manager.build_pipeline("before_tool", scope=tool_scope)
+        pipeline = self._hook_manager.build_pipeline("on_tool_call", scope=tool_scope)
         try:
             output = await pipeline.run(
                 ctx,
@@ -124,29 +126,7 @@ class ReActAgent(BaseAgent):
         except AgentInterrupted:
             raise
         except Exception as exc:
-            error_ctx = HookContext(
-                agent_id="react_agent",
-                run_id=run_id,
-                event_name="tool_error",
-                input=kwargs,
-                output=f"Error executing tool '{tool_name}': {exc}",
-                state={"tool_name": tool_name, "tool_call_id": tc.id, "error": exc},
-            )
-            pipeline = self._hook_manager.build_pipeline("tool_error", scope=tool_scope)
-            await pipeline.run(error_ctx, _identity)
-            output = error_ctx.output
-        else:
-            after_ctx = HookContext(
-                agent_id="react_agent",
-                run_id=run_id,
-                event_name="after_tool",
-                input=kwargs,
-                output=output,
-                state={"tool_name": tool_name, "tool_call_id": tc.id},
-            )
-            pipeline = self._hook_manager.build_pipeline("after_tool", scope=tool_scope)
-            await pipeline.run(after_ctx, _identity)
-            output = after_ctx.output
+            output = f"Error executing tool '{tool_name}': {exc}"
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
 
@@ -199,25 +179,10 @@ class ReActAgent(BaseAgent):
             return
 
         agent_state.messages = await self._build_messages(agent_state.prompt)
-        tool_defs = self._tool_definitions()
 
         for _ in range(self.max_iterations):
-            # ---- before_llm pipeline (message modification only) ----
-            ctx = HookContext(
-                agent_id="react_agent",
-                run_id=run_id,
-                event_name="before_llm",
-                input=agent_state.messages,
-                agent_state=agent_state,
-            )
-            pipeline = self._hook_manager.build_pipeline("before_llm")
-            try:
-                messages = await pipeline.run(ctx, _return_input)
-            except AgentInterrupted as abort:
-                yield abort.reason
-                return
-
-            # ---- Streaming LLM call ----
+            # ---- on_llm_call pipeline (wraps the actual LLM streaming call) ----
+            streaming_buffer: list[str] = []
             accumulated_parts: list[str] = []
             accumulated_reasoning_parts: list[str] = []
             tool_calls: list[ToolCall] | None = None
@@ -225,79 +190,83 @@ class ReActAgent(BaseAgent):
             usage = None
             reasoning_active = False
 
-            async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
-                if self._hook_manager.has_hooks("on_llm_chunk"):
-                    chunk_ctx = HookContext(
-                        agent_id="react_agent",
-                        run_id=run_id,
-                        event_name="on_llm_chunk",
-                        input=agent_state.messages,
-                        output=chunk,
-                        agent_state=agent_state,
-                    )
-                    chunk_pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
-                    try:
+            async def _do_llm_call(ctx: HookContext) -> LLMResponse:
+                """Final handler for ``on_llm_call`` pipeline."""
+                nonlocal tool_calls, finish_reason, usage, reasoning_active
+                messages = ctx.input
+                tool_defs = self._tool_definitions()
+
+                async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
+                    if self._hook_manager.has_hooks("on_llm_chunk"):
+                        chunk_ctx = HookContext(
+                            agent_id="react_agent",
+                            run_id=run_id,
+                            event_name="on_llm_chunk",
+                            input=agent_state.messages,
+                            output=chunk,
+                            agent_state=agent_state,
+                        )
+                        chunk_pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
                         updated = await chunk_pipeline.run(chunk_ctx, _identity)
                         chunk = updated
-                    except AgentInterrupted as abort:
-                        yield f"\n{abort.reason}\n"
-                        return
 
-                if chunk.reasoning_content:
-                    if not reasoning_active:
-                        yield "[Thinking]\n"
-                        reasoning_active = True
-                    yield chunk.reasoning_content
-                    accumulated_reasoning_parts.append(chunk.reasoning_content)
+                    if chunk.reasoning_content:
+                        if not reasoning_active:
+                            streaming_buffer.append("[Thinking]\n")
+                            reasoning_active = True
+                        streaming_buffer.append(chunk.reasoning_content)
+                        accumulated_reasoning_parts.append(chunk.reasoning_content)
 
-                if chunk.content:
-                    if reasoning_active:
-                        yield "\n[/Thinking]\n"
-                        reasoning_active = False
-                    yield chunk.content
-                    accumulated_parts.append(chunk.content)
+                    if chunk.content:
+                        if reasoning_active:
+                            streaming_buffer.append("\n[/Thinking]\n")
+                            reasoning_active = False
+                        streaming_buffer.append(chunk.content)
+                        accumulated_parts.append(chunk.content)
 
-                if chunk.tool_calls:
-                    if reasoning_active:
-                        yield "\n[/Thinking]\n"
-                        reasoning_active = False
-                    tool_calls = chunk.tool_calls
+                    if chunk.tool_calls:
+                        if reasoning_active:
+                            streaming_buffer.append("\n[/Thinking]\n")
+                            reasoning_active = False
+                        tool_calls = chunk.tool_calls
 
-                if chunk.finish_reason:
-                    finish_reason = chunk.finish_reason
-                if chunk.usage:
-                    usage = chunk.usage
+                    if chunk.finish_reason:
+                        finish_reason = chunk.finish_reason
+                    if chunk.usage:
+                        usage = chunk.usage
 
-            if reasoning_active:
-                yield "\n[/Thinking]\n"
+                if reasoning_active:
+                    streaming_buffer.append("\n[/Thinking]\n")
 
-            accumulated_reasoning = "".join(accumulated_reasoning_parts)
-            accumulated_content = "".join(accumulated_parts)
+                accumulated_reasoning = "".join(accumulated_reasoning_parts)
+                accumulated_content = "".join(accumulated_parts)
 
-            response = LLMResponse(
-                content=accumulated_content or None,
-                tool_calls=tool_calls,
-                finish_reason=finish_reason,
-                usage=usage,
-                reasoning_content=accumulated_reasoning or None,
-            )
+                return LLMResponse(
+                    content=accumulated_content or None,
+                    tool_calls=tool_calls,
+                    finish_reason=finish_reason,
+                    usage=usage,
+                    reasoning_content=accumulated_reasoning or None,
+                )
 
-            # ---- after_llm pipeline ----
             ctx = HookContext(
                 agent_id="react_agent",
                 run_id=run_id,
-                event_name="after_llm",
+                event_name="on_llm_call",
                 input=agent_state.messages,
-                output=response,
                 agent_state=agent_state,
             )
-            pipeline = self._hook_manager.build_pipeline("after_llm")
+            pipeline = self._hook_manager.build_pipeline("on_llm_call")
             try:
-                updated = await pipeline.run(ctx, _identity)
-                response = updated
+                response = await pipeline.run(ctx, _do_llm_call)
             except AgentInterrupted as abort:
-                yield f"\n{abort.reason}\n"
+                for chunk_text in streaming_buffer:
+                    yield chunk_text
+                yield abort.reason
                 return
+
+            for chunk_text in streaming_buffer:
+                yield chunk_text
 
             if not response.tool_calls:
                 agent_state.messages.append(

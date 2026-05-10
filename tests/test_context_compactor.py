@@ -59,7 +59,7 @@ def _make_ctx(messages: list[Message], system_prompt: str = "sys", prompt: str =
     return HookContext(
         agent_id="test",
         run_id="run",
-        event_name="before_llm",
+        event_name="on_llm_call",
         input=messages,
         agent_state=AgentState(
             system_prompt=system_prompt,
@@ -435,7 +435,7 @@ class TestReActAgentCompactor:
         memory = ConversationMemory()
         hook_manager = HookManager()
         hook_manager.register(
-            "before_llm",
+            "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=2),
             name="compaction",
         )
@@ -467,7 +467,7 @@ class TestReActAgentCompactor:
         memory = ConversationMemory()
         hook_manager = HookManager()
         hook_manager.register(
-            "before_llm",
+            "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=3),
             name="compaction",
         )

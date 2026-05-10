@@ -171,7 +171,7 @@ zero-agent/
 
 类似 Web 框架的中间件管道，在 Agent 生命周期的各个阶段插入自定义逻辑：
 
-- **事件节点**: `agent_start`, `before_tool`, `after_tool`, `before_llm`, `after_llm`, `agent_end` 等
+- **事件节点**: `on_user_message`, `on_llm_call`, `on_llm_chunk`, `on_tool_call`, `on_agent_end`
 - **内置中间件**:
   - `compaction.py` — Token 超限时自动压缩上下文
   - `interrupt.py` — 中断处理

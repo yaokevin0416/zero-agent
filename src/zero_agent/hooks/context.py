@@ -23,32 +23,29 @@ class HookContext:
 
     Event type reference
     --------------------
-    +------------------+-----------------------+-----------------------+
-    | event_name       | ctx.input             | ctx.output            |
-    +==================+=======================+=======================+
-    | on_user_message  | ``str``               | —                     |
-    | before_llm       | ``list[Message]``     | —                     |
-    | after_llm        | ``list[Message]``     | ``LLMResponse``       |
-    | on_llm_chunk     | ``list[Message]``     | ``LLMResponse``       |
-    | before_tool      | ``dict`` (kwargs)     | —                     |
-    | after_tool       | ``dict`` (kwargs)     | ``str`` (result)      |
-    | tool_error       | ``dict`` (kwargs)     | ``str`` (error)       |
-    | on_agent_end     | ``str`` (prompt)      | ``str`` (result)      |
-    +------------------+-----------------------+-----------------------+
+    +------------------+---------------------------+-----------------------+
+    | event_name       | ctx.input                 | ctx.output            |
+    +==================+===========================+=======================+
+    | on_user_message  | ``str`` (prompt)          | —                     |
+    | on_llm_call      | ``list[Message]``         | ``LLMResponse``       |
+    | on_llm_chunk     | ``list[Message]``         | ``LLMResponse``       |
+    | on_tool_call     | ``dict`` (kwargs)         | ``str`` (result)      |
+    | on_agent_end     | ``str`` (prompt)          | ``str`` (result)      |
+    +------------------+---------------------------+-----------------------+
 
-    Before-events only have ``input`` populated.  After-events have both
-    ``input`` (original payload) and ``output`` (the result).  Hooks can
-    mutate either to influence downstream behaviour.
+    ``on_user_message`` only has ``input`` populated.  All other events
+    have both ``input`` and ``output``.  Hooks can mutate either to
+    influence downstream behaviour.
 
     Typed accessors
     ---------------
     Several properties offer narrower types for common event patterns::
 
         ctx.user_message   # on_user_message
-        ctx.messages       # before_llm / after_llm / on_llm_chunk
-        ctx.response       # after_llm / on_llm_chunk
-        ctx.tool_args      # before_tool / after_tool / tool_error
-        ctx.tool_result    # after_tool / tool_error
+        ctx.messages       # on_llm_call / on_llm_chunk
+        ctx.response       # on_llm_call / on_llm_chunk
+        ctx.tool_args      # on_tool_call
+        ctx.tool_result    # on_tool_call
         ctx.final_result   # on_agent_end
     """
 
@@ -74,26 +71,24 @@ class HookContext:
 
     @property
     def messages(self) -> list[Message]:
-        """Conversation messages.  Relevant for ``before_llm``,
-        ``after_llm``, and ``on_llm_chunk``."""
+        """Conversation messages.  Relevant for ``on_llm_call``
+        and ``on_llm_chunk``."""
         return self.input  # type: ignore[return-value]
 
     @property
     def response(self) -> LLMResponse:
-        """LLM response.  Relevant for ``after_llm`` and
+        """LLM response.  Relevant for ``on_llm_call`` and
         ``on_llm_chunk``."""
         return self.output  # type: ignore[return-value]
 
     @property
     def tool_args(self) -> dict[str, Any]:
-        """Tool keyword arguments.  Relevant for ``before_tool``,
-        ``after_tool``, and ``tool_error``."""
+        """Tool keyword arguments.  Relevant for ``on_tool_call``."""
         return self.input  # type: ignore[return-value]
 
     @property
     def tool_result(self) -> str:
-        """Tool execution result.  Relevant for ``after_tool`` and
-        ``tool_error``."""
+        """Tool execution result.  Relevant for ``on_tool_call``."""
         return self.output  # type: ignore[return-value]
 
     @property

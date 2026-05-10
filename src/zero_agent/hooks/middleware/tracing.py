@@ -16,7 +16,7 @@ class TracingMiddleware(MiddlewareHook):
 
     Usage::
 
-        manager.register("before_llm", TracingMiddleware())
+        manager.register("on_llm_call", TracingMiddleware())
     """
 
     async def handle(

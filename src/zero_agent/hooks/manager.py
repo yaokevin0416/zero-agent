@@ -1,49 +1,28 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Coroutine
-from typing import Any
-
 from zero_agent.hooks.base import HookRegistration, MiddlewareHook
-from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.pipeline import HookPipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
 
 
-def _as_middleware(
-    hook: MiddlewareHook | Callable[[HookContext], Coroutine[Any, Any, None]],
-) -> MiddlewareHook:
-    """Wrap a plain async ``(ctx) -> None`` callable as a MiddlewareHook."""
-    if isinstance(hook, MiddlewareHook):
-        return hook
-
-    fn = hook
-
-    class _Wrapped:
-        async def handle(self, ctx: HookContext, next_call):
-            await fn(ctx)
-            return await next_call(ctx)
-
-    return _Wrapped()
-
-
 class HookManager:
     """Central registry that groups hooks by event and builds pipelines.
 
-    Hooks are :class:`MiddlewareHook` instances (or plain async callables
-    auto-wrapped as middleware).  A :class:`HookPipeline` is built on
-    demand for each lifecycle event, with optional **scope** filtering.
+    Hooks are :class:`MiddlewareHook` instances.  A :class:`HookPipeline`
+    is built on demand for each lifecycle event, with optional **scope**
+    filtering.
 
     Usage::
 
         manager = HookManager()
-        manager.register("before_llm", LoggingMiddleware(), name="log")
+        manager.register("on_llm_call", LoggingMiddleware(), name="log")
         manager.register(
-            "before_llm", auth_mw, name="auth",
+            "on_llm_call", auth_mw, name="auth",
             priority=0, scope="llm:*", error_policy=HookErrorPolicy.FAIL_CLOSE,
         )
 
-        pipeline = manager.build_pipeline("before_llm", scope="llm:gpt-4")
+        pipeline = manager.build_pipeline("on_llm_call", scope="llm:gpt-4")
         result = await pipeline.run(ctx, lambda c: llm.chat(c.input))
     """
 
@@ -57,7 +36,7 @@ class HookManager:
     def register(
         self,
         event: str,
-        hook: MiddlewareHook | Callable[[HookContext], Coroutine[Any, Any, None]],
+        hook: MiddlewareHook,
         *,
         name: str | None = None,
         priority: int = 100,
@@ -66,16 +45,14 @@ class HookManager:
     ) -> HookRegistration:
         """Register *hook* for lifecycle *event*.
 
-        *hook* may be a :class:`MiddlewareHook` instance or a plain async
-        callable ``(ctx: HookContext) -> None`` which is auto-wrapped.
+        *hook* must be a :class:`MiddlewareHook` instance.
 
         Returns the :class:`HookRegistration` for later unregistration.
         """
-        middleware = _as_middleware(hook)
         registration = HookRegistration(
-            name=name or str(id(middleware)),
+            name=name or str(id(hook)),
             event=event,
-            hook=middleware,
+            hook=hook,
             priority=priority,
             scope=scope,
             error_policy=error_policy,
@@ -83,36 +60,6 @@ class HookManager:
         self._registrations.setdefault(event, []).append(registration)
         self._registrations[event].sort(key=lambda r: r.priority)
         return registration
-
-    def on(
-        self,
-        event: str,
-        *,
-        name: str | None = None,
-        priority: int = 100,
-        scope: str = "*",
-        error_policy: HookErrorPolicy = HookErrorPolicy.FAIL_OPEN,
-    ):
-        """Decorator to register a plain async hook function for *event*::
-
-            @manager.on("after_llm")
-            async def log_response(ctx: HookContext):
-                print(ctx.output)
-
-            @manager.on("before_tool", scope="tool:bash", priority=0)
-            async def bash_guard(ctx: HookContext):
-                ...
-        """
-
-        def decorator(fn):
-            self.register(
-                event, fn,
-                name=name, priority=priority, scope=scope,
-                error_policy=error_policy,
-            )
-            return fn
-
-        return decorator
 
     def unregister(self, name: str) -> None:
         """Remove the hook registration identified by *name*."""
