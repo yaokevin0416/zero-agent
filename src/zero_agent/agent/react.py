@@ -9,7 +9,7 @@ from zero_agent.agent.base import BaseAgent
 from zero_agent.config import settings
 from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.context import HookContext
-from zero_agent.hooks.exceptions import HookAbort
+from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.manager import HookManager
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
@@ -121,7 +121,7 @@ class ReActAgent(BaseAgent):
                 ctx,
                 lambda c: self.tools.execute(c.state["tool_name"], **c.input),
             )
-        except HookAbort as abort:
+        except AgentInterrupted as abort:
             return Message(role="tool", content=abort.reason, tool_call_id=tc.id)
         except Exception as exc:
             error_msg = f"Error executing tool '{tool_name}': {exc}"
@@ -147,14 +147,14 @@ class ReActAgent(BaseAgent):
     async def _run_after_pipeline(
         self, event: str, ctx: HookContext, *, scope: str | None = None
     ) -> None:
-        """Run an after-event pipeline, swallowing HookAbort."""
+        """Run an after-event pipeline, swallowing AgentInterrupted."""
         pipeline = self._hook_manager.build_pipeline(event, scope=scope)
         try:
             await pipeline.run(ctx, _identity)
-        except HookAbort:
+        except AgentInterrupted:
             logger.warning(
-                "HookAbort raised in %s — "
-                "HookAbort should only be used in before-events. "
+                "AgentInterrupted raised in %s — "
+                "AgentInterrupted should only be used in before-events. "
                 "The abort reason is ignored.",
                 event,
             )
@@ -172,8 +172,8 @@ class ReActAgent(BaseAgent):
         try:
             updated = await pipeline.run(ctx, _identity)
             return updated
-        except HookAbort:
-            logger.warning("HookAbort raised in agent_end — ignored.")
+        except AgentInterrupted:
+            logger.warning("AgentInterrupted raised in agent_end — ignored.")
             return result
 
     # ------------------------------------------------------------------
@@ -201,7 +201,7 @@ class ReActAgent(BaseAgent):
         try:
             prompt = await pipeline.run(ctx, _return_input)
             agent_state.prompt = prompt
-        except HookAbort as abort:
+        except AgentInterrupted as abort:
             yield abort.reason
             return
 
@@ -220,7 +220,7 @@ class ReActAgent(BaseAgent):
             pipeline = self._hook_manager.build_pipeline("before_llm")
             try:
                 messages = await pipeline.run(ctx, _return_input)
-            except HookAbort as abort:
+            except AgentInterrupted as abort:
                 yield abort.reason
                 return
 
@@ -246,7 +246,7 @@ class ReActAgent(BaseAgent):
                     try:
                         updated = await chunk_pipeline.run(chunk_ctx, _identity)
                         chunk = updated
-                    except HookAbort:
+                    except AgentInterrupted:
                         continue
 
                 if chunk.reasoning_content:
@@ -301,8 +301,8 @@ class ReActAgent(BaseAgent):
             try:
                 updated = await pipeline.run(ctx, _identity)
                 response = updated
-            except HookAbort:
-                logger.warning("HookAbort raised in after_llm — ignored.")
+            except AgentInterrupted:
+                logger.warning("AgentInterrupted raised in after_llm — ignored.")
 
             if not response.tool_calls:
                 agent_state.messages.append(

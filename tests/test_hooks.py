@@ -7,7 +7,7 @@ import pytest
 
 from zero_agent.agent.react import ReActAgent, _identity, _return_input
 from zero_agent.hooks.context import HookContext
-from zero_agent.hooks.exceptions import HookAbort
+from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.manager import HookManager
 from zero_agent.hooks.middleware import MetricsMiddleware, RetryMiddleware, TracingMiddleware
 from zero_agent.hooks.pipeline import HookPipeline
@@ -160,7 +160,7 @@ class TestHookManager:
 
         async def hook1(ctx: HookContext):
             order.append(1)
-            raise HookAbort("stop")
+            raise AgentInterrupted("stop")
 
         async def hook2(ctx: HookContext):
             order.append(2)
@@ -170,7 +170,7 @@ class TestHookManager:
 
         ctx = _make_ctx("on_user_message", input="")
         pipeline = manager.build_pipeline("on_user_message")
-        with pytest.raises(HookAbort):
+        with pytest.raises(AgentInterrupted):
             asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
         assert order == [1]
 
@@ -261,7 +261,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("on_user_message")
         async def on_start(ctx: HookContext):
-            raise HookAbort("blocked at start")
+            raise AgentInterrupted("blocked at start")
 
         llm = MockLLM([LLMResponse(content="should not reach", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -319,7 +319,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("before_llm")
         async def on_llm_before(ctx: HookContext):
-            raise HookAbort("LLM blocked")
+            raise AgentInterrupted("LLM blocked")
 
         llm = MockLLM([LLMResponse(content="should not reach", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -408,7 +408,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("before_tool")
         async def on_tool_before(ctx: HookContext):
-            raise HookAbort("tool blocked")
+            raise AgentInterrupted("tool blocked")
 
         llm = MockLLM([
             LLMResponse(
@@ -584,7 +584,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("on_user_message")
         async def on_start(ctx: HookContext):
-            raise HookAbort("stream blocked")
+            raise AgentInterrupted("stream blocked")
 
         llm = MockLLM([LLMResponse(content="x", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -625,7 +625,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
-            raise HookAbort("should not propagate")
+            raise AgentInterrupted("should not propagate")
 
         llm = MockLLM([LLMResponse(content="normal result", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -638,7 +638,7 @@ class TestAgentHooksIntegration:
 
         @manager.on("after_tool")
         async def on_tool_after(ctx: HookContext):
-            raise HookAbort("should not propagate")
+            raise AgentInterrupted("should not propagate")
 
         llm = MockLLM([
             LLMResponse(
@@ -941,14 +941,14 @@ class TestErrorPolicy:
 
         class AbortingMiddleware:
             async def handle(self, ctx, next_call):
-                raise HookAbort("must abort")
+                raise AgentInterrupted("must abort")
 
         manager.register("before_llm", AbortingMiddleware(), name="abort",
                          error_policy=HookErrorPolicy.FAIL_OPEN)
 
         ctx = _make_ctx("before_llm", input=[])
         pipeline = manager.build_pipeline("before_llm")
-        with pytest.raises(HookAbort, match="must abort"):
+        with pytest.raises(AgentInterrupted, match="must abort"):
             asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
 
     def test_fail_open_post_next_exception_no_double_execution(self):

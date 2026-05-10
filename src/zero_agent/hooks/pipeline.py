@@ -6,7 +6,7 @@ from typing import Any
 
 from zero_agent.hooks.base import MiddlewareHook
 from zero_agent.hooks.context import HookContext
-from zero_agent.hooks.exceptions import HookAbort
+from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.policies import HookErrorPolicy
 
 logger = logging.getLogger(__name__)
@@ -23,7 +23,7 @@ class HookPipeline:
     Error handling follows each middleware's :class:`HookErrorPolicy`:
     - ``FAIL_OPEN`` — exception is swallowed; the pipeline continues.
     - ``FAIL_CLOSE`` — exception propagates and aborts the pipeline.
-    :class:`HookAbort` **always** propagates regardless of policy.
+    :class:`AgentInterrupted` **always** propagates regardless of policy.
 
     Usage::
 
@@ -72,7 +72,7 @@ class HookPipeline:
 
             try:
                 return await middleware.handle(ctx, _next)
-            except HookAbort:
+            except AgentInterrupted:
                 raise  # always propagate
             except Exception as exc:
                 if error_policy == HookErrorPolicy.FAIL_CLOSE:
