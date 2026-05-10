@@ -422,10 +422,8 @@ class TestAgentHooksIntegration:
         tools.register(CalculatorTool())
         agent = ReActAgent(llm=llm, tools=tools, hook_manager=manager)
         result = await agent.run("calc")
-        assert "Final" in result
-        memory_msgs = await agent.memory.get()
-        tool_msgs = [m for m in memory_msgs if m.role == "tool"]
-        assert any("tool blocked" in m.content for m in tool_msgs)
+        assert "tool blocked" in result
+        assert "Final" not in result
 
     @pytest.mark.asyncio
     async def test_tool_after_hook(self):
@@ -620,7 +618,7 @@ class TestAgentHooksIntegration:
         assert "10" in after_results[0]
 
     @pytest.mark.asyncio
-    async def test_hook_abort_in_after_event_is_swallowed(self):
+    async def test_agent_end_interrupt_propagates(self):
         manager = HookManager()
 
         @manager.on("on_agent_end")
@@ -633,7 +631,7 @@ class TestAgentHooksIntegration:
         assert result == "normal result"
 
     @pytest.mark.asyncio
-    async def test_hook_abort_in_tool_after_is_swallowed(self):
+    async def test_tool_after_interrupt_propagates(self):
         manager = HookManager()
 
         @manager.on("after_tool")
@@ -652,7 +650,8 @@ class TestAgentHooksIntegration:
         tools.register(CalculatorTool())
         agent = ReActAgent(llm=llm, tools=tools, hook_manager=manager)
         result = await agent.run("calc")
-        assert "done" in result
+        assert "should not propagate" in result
+        assert "done" not in result
 
 
 # ------------------------------------------------------------------

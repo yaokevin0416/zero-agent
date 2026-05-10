@@ -3,6 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 
+from zero_agent.runtime.interrupt.exceptions import AgentInterrupted
+
 
 class BaseAgent(ABC):
     """Abstract base class for all agents.
@@ -20,8 +22,13 @@ class BaseAgent(ABC):
         """Run the agent on a prompt and return the final answer.
 
         Default implementation collects all chunks from :meth:`stream`.
+        If :class:`AgentInterrupted` is raised, returns the accumulated
+        output up to the interruption point.
         """
         parts: list[str] = []
-        async for chunk in self.stream(prompt):
-            parts.append(chunk)
+        try:
+            async for chunk in self.stream(prompt):
+                parts.append(chunk)
+        except AgentInterrupted:
+            pass
         return "".join(parts)

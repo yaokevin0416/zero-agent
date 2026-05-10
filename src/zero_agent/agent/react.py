@@ -121,8 +121,8 @@ class ReActAgent(BaseAgent):
                 ctx,
                 lambda c: self.tools.execute(c.state["tool_name"], **c.input),
             )
-        except AgentInterrupted as abort:
-            return Message(role="tool", content=abort.reason, tool_call_id=tc.id)
+        except AgentInterrupted:
+            raise
         except Exception as exc:
             error_msg = f"Error executing tool '{tool_name}': {exc}"
             ctx.event_name = "tool_error"
@@ -147,17 +147,9 @@ class ReActAgent(BaseAgent):
     async def _run_after_pipeline(
         self, event: str, ctx: HookContext, *, scope: str | None = None
     ) -> None:
-        """Run an after-event pipeline, swallowing AgentInterrupted."""
+        """Run an after-event pipeline."""
         pipeline = self._hook_manager.build_pipeline(event, scope=scope)
-        try:
-            await pipeline.run(ctx, _identity)
-        except AgentInterrupted:
-            logger.warning(
-                "AgentInterrupted raised in %s — "
-                "AgentInterrupted should only be used in before-events. "
-                "The abort reason is ignored.",
-                event,
-            )
+        await pipeline.run(ctx, _identity)
 
     async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
         """Run the agent_end pipeline and return the (possibly modified) result."""
@@ -169,12 +161,8 @@ class ReActAgent(BaseAgent):
             output=result,
         )
         pipeline = self._hook_manager.build_pipeline("on_agent_end")
-        try:
-            updated = await pipeline.run(ctx, _identity)
-            return updated
-        except AgentInterrupted:
-            logger.warning("AgentInterrupted raised in agent_end — ignored.")
-            return result
+        updated = await pipeline.run(ctx, _identity)
+        return updated
 
     # ------------------------------------------------------------------
     # Public API
@@ -247,7 +235,8 @@ class ReActAgent(BaseAgent):
                         updated = await chunk_pipeline.run(chunk_ctx, _identity)
                         chunk = updated
                     except AgentInterrupted:
-                        continue
+                        yield f"\nAgent interrupted during streaming.\n"
+                        return
 
                 if chunk.reasoning_content:
                     if not reasoning_active:
@@ -301,8 +290,9 @@ class ReActAgent(BaseAgent):
             try:
                 updated = await pipeline.run(ctx, _identity)
                 response = updated
-            except AgentInterrupted:
-                logger.warning("AgentInterrupted raised in after_llm — ignored.")
+            except AgentInterrupted as abort:
+                yield f"\n{abort.reason}\n"
+                return
 
             if not response.tool_calls:
                 agent_state.messages.append(
@@ -325,10 +315,14 @@ class ReActAgent(BaseAgent):
                 )
             )
 
-            for tc in response.tool_calls:
-                msg = await self._execute_tool_call(tc, run_id)
-                yield f"\n[Observation] {msg.content}\n"
-                agent_state.messages.append(msg)
+            try:
+                for tc in response.tool_calls:
+                    msg = await self._execute_tool_call(tc, run_id)
+                    yield f"\n[Observation] {msg.content}\n"
+                    agent_state.messages.append(msg)
+            except AgentInterrupted as abort:
+                yield f"\n{abort.reason}\n"
+                return
 
         final = "Agent reached maximum iterations without a final answer."
         final = await self._run_agent_end_pipeline(run_id, prompt, final)
