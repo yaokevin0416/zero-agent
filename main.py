@@ -28,11 +28,11 @@ def _make_hooks() -> HookManager:
 
     # ---- observer (logging / monitoring) — triggered on agent lifecycle events ----
 
-    @manager.on("agent_start")
+    @manager.on("on_agent_start")
     async def log_start(ctx: HookContext):
         print(f"[agent_start] user prompt: {ctx.input}")
 
-    @manager.on("agent_end")
+    @manager.on("on_agent_end")
     async def log_end(ctx: HookContext):
         print(f"[agent_end] output {len(ctx.output)}")
 

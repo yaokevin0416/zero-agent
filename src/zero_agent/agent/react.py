@@ -164,11 +164,11 @@ class ReActAgent(BaseAgent):
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
-            event_name="agent_end",
+            event_name="on_agent_end",
             input=prompt,
             output=result,
         )
-        pipeline = self._hook_manager.build_pipeline("agent_end")
+        pipeline = self._hook_manager.build_pipeline("on_agent_end")
         try:
             updated = await pipeline.run(ctx, _identity)
             return updated
@@ -193,11 +193,11 @@ class ReActAgent(BaseAgent):
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
-            event_name="agent_start",
+            event_name="on_agent_start",
             input=prompt,
             agent_state=agent_state,
         )
-        pipeline = self._hook_manager.build_pipeline("agent_start")
+        pipeline = self._hook_manager.build_pipeline("on_agent_start")
         try:
             prompt = await pipeline.run(ctx, _return_input)
             agent_state.prompt = prompt

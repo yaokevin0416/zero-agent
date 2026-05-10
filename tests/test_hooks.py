@@ -64,11 +64,11 @@ class TestHookManager:
         async def hook(ctx: HookContext):
             received.append(ctx)
 
-        manager.register("agent_start", hook)
-        assert manager.has_hooks("agent_start")
+        manager.register("on_agent_start", hook)
+        assert manager.has_hooks("on_agent_start")
 
-        ctx = _make_ctx("agent_start", input="hi")
-        pipeline = manager.build_pipeline("agent_start")
+        ctx = _make_ctx("on_agent_start", input="hi")
+        pipeline = manager.build_pipeline("on_agent_start")
         asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
 
         assert len(received) == 1
@@ -78,14 +78,14 @@ class TestHookManager:
         manager = HookManager()
         received: list = []
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def hook(ctx: HookContext):
             received.append(ctx)
 
-        assert manager.has_hooks("agent_end")
+        assert manager.has_hooks("on_agent_end")
 
-        ctx = _make_ctx("agent_end", input="hi", output="bye")
-        pipeline = manager.build_pipeline("agent_end")
+        ctx = _make_ctx("on_agent_end", input="hi", output="bye")
+        pipeline = manager.build_pipeline("on_agent_end")
         asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
 
         assert len(received) == 1
@@ -96,9 +96,9 @@ class TestHookManager:
         async def hook(ctx: HookContext):
             pass
 
-        reg = manager.register("agent_start", hook, name="my_hook")
+        reg = manager.register("on_agent_start", hook, name="my_hook")
         manager.unregister("my_hook")
-        assert not manager.has_hooks("agent_start")
+        assert not manager.has_hooks("on_agent_start")
 
     def test_unregister_missing_is_noop(self):
         manager = HookManager()
@@ -110,11 +110,11 @@ class TestHookManager:
         async def hook(ctx: HookContext):
             pass
 
-        manager.register("agent_start", hook, name="h1")
-        manager.register("agent_end", hook, name="h2")
-        manager.clear("agent_start")
-        assert not manager.has_hooks("agent_start")
-        assert manager.has_hooks("agent_end")
+        manager.register("on_agent_start", hook, name="h1")
+        manager.register("on_agent_end", hook, name="h2")
+        manager.clear("on_agent_start")
+        assert not manager.has_hooks("on_agent_start")
+        assert manager.has_hooks("on_agent_end")
 
     def test_clear_all_events(self):
         manager = HookManager()
@@ -122,11 +122,11 @@ class TestHookManager:
         async def hook(ctx: HookContext):
             pass
 
-        manager.register("agent_start", hook, name="h1")
-        manager.register("agent_end", hook, name="h2")
+        manager.register("on_agent_start", hook, name="h1")
+        manager.register("on_agent_end", hook, name="h2")
         manager.clear()
-        assert not manager.has_hooks("agent_start")
-        assert not manager.has_hooks("agent_end")
+        assert not manager.has_hooks("on_agent_start")
+        assert not manager.has_hooks("on_agent_end")
 
     def test_multiple_hooks_executed_in_order(self):
         manager = HookManager()
@@ -138,19 +138,19 @@ class TestHookManager:
         async def hook2(ctx: HookContext):
             order.append(2)
 
-        manager.register("agent_start", hook1)
-        manager.register("agent_start", hook2)
+        manager.register("on_agent_start", hook1)
+        manager.register("on_agent_start", hook2)
 
-        ctx = _make_ctx("agent_start", input="")
-        pipeline = manager.build_pipeline("agent_start")
+        ctx = _make_ctx("on_agent_start", input="")
+        pipeline = manager.build_pipeline("on_agent_start")
         asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
 
         assert order == [1, 2]
 
     def test_pipeline_with_no_hooks_is_noop(self):
         manager = HookManager()
-        ctx = _make_ctx("agent_start", input="")
-        pipeline = manager.build_pipeline("agent_start")
+        ctx = _make_ctx("on_agent_start", input="")
+        pipeline = manager.build_pipeline("on_agent_start")
         result = asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
         assert result == ctx.output  # identity returns ctx.output
 
@@ -165,11 +165,11 @@ class TestHookManager:
         async def hook2(ctx: HookContext):
             order.append(2)
 
-        manager.register("agent_start", hook1)
-        manager.register("agent_start", hook2)
+        manager.register("on_agent_start", hook1)
+        manager.register("on_agent_start", hook2)
 
-        ctx = _make_ctx("agent_start", input="")
-        pipeline = manager.build_pipeline("agent_start")
+        ctx = _make_ctx("on_agent_start", input="")
+        pipeline = manager.build_pipeline("on_agent_start")
         with pytest.raises(HookAbort):
             asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
         assert order == [1]
@@ -180,10 +180,10 @@ class TestHookManager:
         async def hook(ctx: HookContext):
             ctx.input = "modified"
 
-        manager.register("agent_start", hook)
+        manager.register("on_agent_start", hook)
 
-        ctx = _make_ctx("agent_start", input="original")
-        pipeline = manager.build_pipeline("agent_start")
+        ctx = _make_ctx("on_agent_start", input="original")
+        pipeline = manager.build_pipeline("on_agent_start")
         result = asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _return_input))
         assert result == "modified"
 
@@ -233,7 +233,7 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         captured_prompts: list = []
 
-        @manager.on("agent_start")
+        @manager.on("on_agent_start")
         async def on_start(ctx: HookContext):
             captured_prompts.append(ctx.input)
 
@@ -246,7 +246,7 @@ class TestAgentHooksIntegration:
     async def test_agent_start_hook_can_modify_prompt(self):
         manager = HookManager()
 
-        @manager.on("agent_start")
+        @manager.on("on_agent_start")
         async def on_start(ctx: HookContext):
             ctx.input = "modified prompt"
 
@@ -259,7 +259,7 @@ class TestAgentHooksIntegration:
     async def test_agent_start_hook_abort(self):
         manager = HookManager()
 
-        @manager.on("agent_start")
+        @manager.on("on_agent_start")
         async def on_start(ctx: HookContext):
             raise HookAbort("blocked at start")
 
@@ -273,7 +273,7 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         end_results: list = []
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
             end_results.append(ctx.output)
 
@@ -287,7 +287,7 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         hook_called = False
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
             nonlocal hook_called
             hook_called = True
@@ -509,7 +509,7 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         order: list = []
 
-        @manager.on("agent_start")
+        @manager.on("on_agent_start")
         async def on_start(ctx: HookContext):
             order.append("start")
 
@@ -529,7 +529,7 @@ class TestAgentHooksIntegration:
         async def on_tool_after(ctx: HookContext):
             order.append("tool_after")
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
             order.append("end")
 
@@ -561,7 +561,7 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         end_results: list = []
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
             end_results.append(ctx.output)
 
@@ -582,7 +582,7 @@ class TestAgentHooksIntegration:
     async def test_stream_agent_start_abort(self):
         manager = HookManager()
 
-        @manager.on("agent_start")
+        @manager.on("on_agent_start")
         async def on_start(ctx: HookContext):
             raise HookAbort("stream blocked")
 
@@ -623,7 +623,7 @@ class TestAgentHooksIntegration:
     async def test_hook_abort_in_after_event_is_swallowed(self):
         manager = HookManager()
 
-        @manager.on("agent_end")
+        @manager.on("on_agent_end")
         async def on_end(ctx: HookContext):
             raise HookAbort("should not propagate")
 
