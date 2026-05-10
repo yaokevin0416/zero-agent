@@ -138,16 +138,6 @@ class ReActAgent(BaseAgent):
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
 
-    async def _execute_tool_calls(
-        self, tool_calls: list[ToolCall], run_id: str
-    ) -> list[Message]:
-        """Execute each tool call and return the corresponding tool messages."""
-        results: list[Message] = []
-        for tc in tool_calls:
-            msg = await self._execute_tool_call(tc, run_id)
-            results.append(msg)
-        return results
-
     async def _persist_messages(self, messages: list[Message]) -> None:
         """Persist conversation messages to memory."""
         for msg in messages:
@@ -319,10 +309,10 @@ class ReActAgent(BaseAgent):
                 )
             )
 
-            tool_messages = await self._execute_tool_calls(response.tool_calls, run_id)
-            for tm in tool_messages:
-                yield f"\n[Observation] {tm.content}\n"
-                agent_state.messages.append(tm)
+            for tc in response.tool_calls:
+                msg = await self._execute_tool_call(tc, run_id)
+                yield f"\n[Observation] {msg.content}\n"
+                agent_state.messages.append(msg)
 
         final = "Agent reached maximum iterations without a final answer."
         final = await self._run_agent_end_pipeline(run_id, prompt, final)
