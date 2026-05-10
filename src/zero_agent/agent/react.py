@@ -234,8 +234,8 @@ class ReActAgent(BaseAgent):
                     try:
                         updated = await chunk_pipeline.run(chunk_ctx, _identity)
                         chunk = updated
-                    except AgentInterrupted:
-                        yield f"\nAgent interrupted during streaming.\n"
+                    except AgentInterrupted as abort:
+                        yield f"\n{abort.reason}\n"
                         return
 
                 if chunk.reasoning_content:

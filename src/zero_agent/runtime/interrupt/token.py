@@ -41,4 +41,6 @@ class InterruptToken:
         loop and middleware pipelines.
         """
         if self.is_interrupted():
-            raise AgentInterrupted(self.reason or "Agent interrupted")
+            if self.reason:
+                raise AgentInterrupted(self.reason)
+            raise AgentInterrupted()

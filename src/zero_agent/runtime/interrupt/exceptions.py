@@ -9,6 +9,6 @@ class AgentInterrupted(Exception):
     The ``reason`` string describes why the agent was interrupted.
     """
 
-    def __init__(self, reason: str | None = None) -> None:
+    def __init__(self, reason: str = "Agent interrupted") -> None:
         self.reason = reason
-        super().__init__(f"Agent interrupted: {reason}")
+        super().__init__(reason)
