@@ -236,24 +236,42 @@ class ReActAgent(BaseAgent):
 
             # ---- Streaming LLM call ----
             accumulated_parts: list[str] = []
+            accumulated_reasoning_parts: list[str] = []
             tool_calls: list[ToolCall] | None = None
             finish_reason = ""
             usage = None
-            reasoning_content = None
+            reasoning_active = False
 
             async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
+                if chunk.reasoning_content:
+                    if not reasoning_active:
+                        yield "[Thinking]\n"
+                        reasoning_active = True
+                    yield chunk.reasoning_content
+                    accumulated_reasoning_parts.append(chunk.reasoning_content)
+
                 if chunk.content:
+                    if reasoning_active:
+                        yield "\n[/Thinking]\n"
+                        reasoning_active = False
                     yield chunk.content
                     accumulated_parts.append(chunk.content)
+
                 if chunk.tool_calls:
+                    if reasoning_active:
+                        yield "\n[/Thinking]\n"
+                        reasoning_active = False
                     tool_calls = chunk.tool_calls
+
                 if chunk.finish_reason:
                     finish_reason = chunk.finish_reason
                 if chunk.usage:
                     usage = chunk.usage
-                if chunk.reasoning_content:
-                    reasoning_content = chunk.reasoning_content
 
+            if reasoning_active:
+                yield "\n[/Thinking]\n"
+
+            accumulated_reasoning = "".join(accumulated_reasoning_parts)
             accumulated_content = "".join(accumulated_parts)
 
             response = LLMResponse(
@@ -261,7 +279,7 @@ class ReActAgent(BaseAgent):
                 tool_calls=tool_calls,
                 finish_reason=finish_reason,
                 usage=usage,
-                reasoning_content=reasoning_content,
+                reasoning_content=accumulated_reasoning or None,
             )
 
             # ---- after_llm pipeline ----
