@@ -124,19 +124,29 @@ class ReActAgent(BaseAgent):
         except AgentInterrupted:
             raise
         except Exception as exc:
-            error_msg = f"Error executing tool '{tool_name}': {exc}"
-            ctx.event_name = "tool_error"
-            ctx.output = error_msg
-            ctx.state["error"] = exc
+            error_ctx = HookContext(
+                agent_id="react_agent",
+                run_id=run_id,
+                event_name="tool_error",
+                input=kwargs,
+                output=f"Error executing tool '{tool_name}': {exc}",
+                state={"tool_name": tool_name, "tool_call_id": tc.id, "error": exc},
+            )
             pipeline = self._hook_manager.build_pipeline("tool_error", scope=tool_scope)
-            await pipeline.run(ctx, _identity)
-            output = ctx.output
+            await pipeline.run(error_ctx, _identity)
+            output = error_ctx.output
         else:
-            ctx.event_name = "after_tool"
-            ctx.output = output
+            after_ctx = HookContext(
+                agent_id="react_agent",
+                run_id=run_id,
+                event_name="after_tool",
+                input=kwargs,
+                output=output,
+                state={"tool_name": tool_name, "tool_call_id": tc.id},
+            )
             pipeline = self._hook_manager.build_pipeline("after_tool", scope=tool_scope)
-            await pipeline.run(ctx, _identity)
-            output = ctx.output
+            await pipeline.run(after_ctx, _identity)
+            output = after_ctx.output
 
         return Message(role="tool", content=output, tool_call_id=tc.id)
 
