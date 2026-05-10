@@ -189,15 +189,15 @@ class ReActAgent(BaseAgent):
             run_id=run_id,
         )
 
-        # ---- agent_start pipeline ----
+        # ---- on_user_message pipeline ----
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
-            event_name="on_agent_start",
+            event_name="on_user_message",
             input=prompt,
             agent_state=agent_state,
         )
-        pipeline = self._hook_manager.build_pipeline("on_agent_start")
+        pipeline = self._hook_manager.build_pipeline("on_user_message")
         try:
             prompt = await pipeline.run(ctx, _return_input)
             agent_state.prompt = prompt
