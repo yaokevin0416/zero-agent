@@ -92,7 +92,7 @@ class CompactionMiddleware(MiddlewareHook):
         if ctx.event_name != "before_llm":
             return await next_call(ctx)
 
-        messages: list[Message] = ctx.input
+        messages: list[Message] = ctx.messages
         if not messages:
             return await next_call(ctx)
 
@@ -171,7 +171,7 @@ class CompactionMiddleware(MiddlewareHook):
 
     async def _summary_compact(self, ctx: HookContext) -> None:
         """Generate summary, save to disk, and rewrite ctx.input."""
-        messages: list[Message] = ctx.input
+        messages: list[Message] = ctx.messages
         summary = await self._generate_summary(messages)
         filepath = self._save_to_disk(messages, summary)
 
