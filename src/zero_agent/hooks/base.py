@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections.abc import Callable, Awaitable
+from collections.abc import AsyncIterator, Callable, Awaitable
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
@@ -65,3 +65,39 @@ class HookRegistration:
     enabled: bool = True
     error_policy: HookErrorPolicy = HookErrorPolicy.FAIL_OPEN
     hook_type: HookType = HookType.MIDDLEWARE
+
+
+@dataclass
+class StreamEvent:
+    """A single event in a streaming pipeline.
+
+    ``type`` categorises the payload (e.g. ``"token"``, ``"tool_chunk"``,
+    ``"tool_call"``), and ``data`` carries the content.
+    """
+
+    type: str
+    data: Any
+
+
+@runtime_checkable
+class StreamHook(Protocol):
+    """Streaming middleware hook — wraps an async iterator.
+
+    Unlike :class:`MiddlewareHook`, which takes a ``next_call`` and returns
+    a single result (onion model), StreamHook wraps an
+    ``AsyncIterator[StreamEvent]`` and yields transformed events.
+
+    Usage::
+
+        class LoggingStreamHook:
+            async def process(self, ctx, stream):
+                async for event in stream:
+                    print(f"[{event.type}] {event.data}")
+                    yield event
+    """
+
+    async def process(
+        self,
+        ctx: HookContext,
+        stream: AsyncIterator[StreamEvent],
+    ) -> AsyncIterator[StreamEvent]: ...

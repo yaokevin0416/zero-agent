@@ -18,6 +18,9 @@ from zero_agent.hooks import (
     MetricsMiddleware,
     MiddlewareHook,
     RetryMiddleware,
+    StreamEvent,
+    StreamHook,
+    StreamPipeline,
     TracingMiddleware,
 )
 from zero_agent.llm import BaseLLM, OpenAILLM, LLMResponse, Message, ToolCall, ToolDefinition, Usage
@@ -61,6 +64,9 @@ __all__ = [
     "MetricsMiddleware",
     "MiddlewareHook",
     "RetryMiddleware",
+    "StreamEvent",
+    "StreamHook",
+    "StreamPipeline",
     "TracingMiddleware",
     # LLM
     "BaseLLM",
