@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Awaitable
+from typing import Any
+
 from zero_agent.hooks.base import EventHook, HookRegistration, HookType, MiddlewareHook
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.event_pipeline import EventPipeline
@@ -29,8 +32,7 @@ class HookManager:
         await manager.emit("after_llm", ctx)
 
         # Run middleware pipeline:
-        pipeline = manager.build_pipeline("on_llm_call", scope="llm:gpt-4")
-        result = await pipeline.run(ctx, lambda c: llm.chat(c.input))
+        result = await manager.dispatch("on_llm_call", ctx, lambda c: llm.chat(c.input))
     """
 
     def __init__(self) -> None:
@@ -181,3 +183,28 @@ class HookManager:
         """
         pipeline = self.build_event_pipeline(event)
         await pipeline.run(ctx)
+
+    async def dispatch(
+        self,
+        event: str,
+        ctx: HookContext,
+        target: Callable[[HookContext], Awaitable[Any]],
+        *,
+        scope: str | None = None,
+    ) -> Any:
+        """Run the middleware pipeline for *event*, wrapping *target*.
+
+        Middleware hooks execute in onion-model order (priority ascending).
+        *target* is the innermost handler — the "actual work" (e.g.
+        ``llm.chat`` or ``tool.execute``).
+
+        Usage::
+
+            result = await manager.dispatch(
+                "on_llm_call", ctx,
+                lambda c: llm.chat(c.input),
+                scope="llm:gpt-4",
+            )
+        """
+        pipeline = self.build_pipeline(event, scope=scope)
+        return await pipeline.run(ctx, target)

@@ -1363,3 +1363,36 @@ class TestHookManagerEventHooks:
 
         manager3 = HookManager()
         assert not manager3.has_hooks("on_llm_call")
+
+    def test_dispatch_runs_middleware_pipeline(self):
+        manager = HookManager()
+        order: list = []
+
+        manager.register("on_llm_call", _OrderHook(order, 1), priority=0, name="m1")
+        manager.register("on_llm_call", _OrderHook(order, 2), priority=100, name="m2")
+
+        ctx = _make_ctx("on_llm_call", input=[])
+        result = asyncio.get_event_loop().run_until_complete(
+            manager.dispatch("on_llm_call", ctx, _return_input)
+        )
+        assert order == [1, 2]
+        assert result == ctx.input
+
+    def test_dispatch_with_scope(self):
+        manager = HookManager()
+        order: list = []
+
+        manager.register("on_tool_call", _OrderHook(order, "global"), priority=0, scope="*", name="g")
+        manager.register("on_tool_call", _OrderHook(order, "calc"), priority=100, scope="tool:calculator", name="c")
+
+        ctx = _make_ctx("on_tool_call", input={})
+        asyncio.get_event_loop().run_until_complete(
+            manager.dispatch("on_tool_call", ctx, _identity, scope="tool:bash")
+        )
+        assert order == ["global"]
+
+        order.clear()
+        asyncio.get_event_loop().run_until_complete(
+            manager.dispatch("on_tool_call", ctx, _identity, scope="tool:calculator")
+        )
+        assert order == ["global", "calc"]
