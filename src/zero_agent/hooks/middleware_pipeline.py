@@ -12,7 +12,7 @@ from zero_agent.hooks.policies import HookErrorPolicy
 logger = logging.getLogger(__name__)
 
 
-class HookPipeline:
+class MiddlewarePipeline:
     """Recursive middleware pipeline — onion model.
 
     Execution: ``mw1(mw2(mw3(actual_handler)))``
@@ -27,7 +27,7 @@ class HookPipeline:
 
     Usage::
 
-        pipeline = HookPipeline()
+        pipeline = MiddlewarePipeline()
         pipeline.add(logging_mw)
         pipeline.add(auth_mw, error_policy=HookErrorPolicy.FAIL_CLOSE)
 

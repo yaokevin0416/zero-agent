@@ -57,7 +57,7 @@ class CompactionMiddleware(MiddlewareHook):
 
     Usage::
 
-        manager.register(
+        manager.register_middleware(
             "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=3),
             name="compaction", priority=50,

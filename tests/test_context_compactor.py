@@ -433,7 +433,7 @@ class TestReActAgentCompactor:
         tools.register(CalculatorTool())
         memory = ConversationMemory()
         hook_manager = HookManager()
-        hook_manager.register(
+        hook_manager.register_middleware(
             "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=2),
             name="compaction",
@@ -465,7 +465,7 @@ class TestReActAgentCompactor:
         tools.register(CalculatorTool())
         memory = ConversationMemory()
         hook_manager = HookManager()
-        hook_manager.register(
+        hook_manager.register_middleware(
             "on_llm_call",
             CompactionMiddleware(llm=llm, micro_rounds=3),
             name="compaction",

@@ -6,7 +6,7 @@ from typing import Any
 from zero_agent.hooks.base import EventHook, HookRegistration, HookType, MiddlewareHook
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.event_pipeline import EventPipeline
-from zero_agent.hooks.pipeline import HookPipeline
+from zero_agent.hooks.middleware_pipeline import MiddlewarePipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
 
@@ -25,7 +25,7 @@ class HookManager:
         manager.register_event("after_llm", LoggingEventHook(), name="log")
 
         # Middleware hooks (onion model):
-        manager.register("on_llm_call", AuthMiddleware(), name="auth",
+        manager.register_middleware("on_llm_call", AuthMiddleware(), name="auth",
                          priority=0, scope="llm:*")
 
         # Fire event hooks:
@@ -42,7 +42,7 @@ class HookManager:
     # Registration
     # ------------------------------------------------------------------
 
-    def register(
+    def register_middleware(
         self,
         event: str,
         hook: MiddlewareHook,
@@ -144,10 +144,10 @@ class HookManager:
     # Pipeline building
     # ------------------------------------------------------------------
 
-    def build_pipeline(
+    def build_middleware_pipeline(
         self, event: str, *, scope: str | None = None
-    ) -> HookPipeline:
-        """Build a :class:`HookPipeline` for *event* (middleware hooks only).
+    ) -> MiddlewarePipeline:
+        """Build a :class:`MiddlewarePipeline` for *event* (middleware hooks only).
 
         When *scope* is given, hooks are filtered to those whose ``scope``
         pattern matches *scope*.
@@ -155,7 +155,7 @@ class HookManager:
         Hooks are added in priority order with per-registration
         :class:`HookErrorPolicy`.
         """
-        pipeline = HookPipeline()
+        pipeline = MiddlewarePipeline()
         for reg in self.get_registrations(event, scope=scope):
             if isinstance(reg.hook, MiddlewareHook):
                 pipeline.add(reg.hook, error_policy=reg.error_policy)
@@ -206,5 +206,5 @@ class HookManager:
                 scope="llm:gpt-4",
             )
         """
-        pipeline = self.build_pipeline(event, scope=scope)
+        pipeline = self.build_middleware_pipeline(event, scope=scope)
         return await pipeline.run(ctx, target)

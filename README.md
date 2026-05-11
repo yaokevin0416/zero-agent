@@ -83,7 +83,7 @@ zero-agent/
 │       │   ├── agent_state.py           # AgentState — 运行时状态快照
 │       │   ├── exceptions.py            # HookAbort / AgentInterrupted 异常
 │       │   ├── manager.py               # HookManager — 钩子管理器
-│       │   ├── pipeline.py              # HookPipeline — 钩子执行管道
+│       │   ├── middleware_pipeline.py    # MiddlewarePipeline — 中间件执行管道
 │       │   ├── policies.py              # HookErrorPolicy — 错误处理策略
 │       │   ├── scopes.py                # match_scope — 作用域匹配（支持 glob）
 │       │   └── middleware/              # 内置中间件实现

@@ -70,9 +70,9 @@ def _make_hooks() -> HookManager:
 
     manager = HookManager()
 
-    manager.register("on_user_message", LogUserMessage(), name="log_start")
-    manager.register("on_agent_end", LogAgentEnd(), name="log_end")
-    manager.register("on_tool_call", LogToolCall(), name="log_tool")
+    manager.register_middleware("on_user_message", LogUserMessage(), name="log_start")
+    manager.register_middleware("on_agent_end", LogAgentEnd(), name="log_end")
+    manager.register_middleware("on_tool_call", LogToolCall(), name="log_tool")
 
     return manager
 

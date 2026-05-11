@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class EventPipeline:
     """Sequential execution of event hooks — fire-and-forget observer model.
 
-    Unlike :class:`HookPipeline` (which uses the onion model for middleware),
+    Unlike :class:`MiddlewarePipeline` (which uses the onion model for middleware),
     event hooks are called one after another.  Each hook receives the context
     but cannot modify the pipeline or return a value.  Errors in one hook
     are isolated and do not affect subsequent hooks.

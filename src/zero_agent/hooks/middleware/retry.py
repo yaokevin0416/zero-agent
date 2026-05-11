@@ -15,7 +15,7 @@ class RetryMiddleware(MiddlewareHook):
 
     Usage::
 
-        manager.register("on_llm_call", RetryMiddleware(retries=3))
+        manager.register_middleware("on_llm_call", RetryMiddleware(retries=3))
     """
 
     def __init__(

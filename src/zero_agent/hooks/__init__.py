@@ -12,7 +12,7 @@ from zero_agent.hooks.middleware import (
     RetryMiddleware,
     TracingMiddleware,
 )
-from zero_agent.hooks.pipeline import HookPipeline
+from zero_agent.hooks.middleware_pipeline import MiddlewarePipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
 
@@ -27,7 +27,7 @@ __all__ = [
     "HookInput",
     "HookManager",
     "HookOutput",
-    "HookPipeline",
+    "MiddlewarePipeline",
     "HookRegistration",
     "HookType",
     "InterruptMiddleware",
