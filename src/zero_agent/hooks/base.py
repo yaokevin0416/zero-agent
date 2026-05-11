@@ -16,10 +16,13 @@ class HookType(Enum):
       but cannot modify or abort the pipeline.
     * ``MIDDLEWARE`` — onion-model hooks that wrap the execution
       pipeline and can mutate context, short-circuit, or abort.
+    * ``STREAM`` — streaming hooks that wrap an
+      ``AsyncIterator[StreamEvent]`` and yield transformed events.
     """
 
     EVENT = "event"
     MIDDLEWARE = "middleware"
+    STREAM = "stream"
 
 
 @runtime_checkable
@@ -59,7 +62,7 @@ class HookRegistration:
 
     name: str
     event: str
-    hook: MiddlewareHook | EventHook
+    hook: MiddlewareHook | EventHook | StreamHook
     priority: int = 100
     scope: str = "*"
     enabled: bool = True

@@ -1,21 +1,30 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Awaitable
+from collections.abc import AsyncIterator, Callable, Awaitable
 from typing import Any
 
-from zero_agent.hooks.base import EventHook, HookRegistration, HookType, MiddlewareHook
+from zero_agent.hooks.base import (
+    EventHook,
+    HookRegistration,
+    HookType,
+    MiddlewareHook,
+    StreamEvent,
+    StreamHook,
+)
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.event_pipeline import EventPipeline
 from zero_agent.hooks.middleware_pipeline import MiddlewarePipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
+from zero_agent.hooks.stream_pipeline import StreamPipeline
 
 
 class HookManager:
     """Central registry that groups hooks by event and builds pipelines.
 
-    Hooks can be :class:`EventHook` (fire-and-forget observers) or
-    :class:`MiddlewareHook` (onion-model pipeline wrappers).
+    Hooks can be :class:`EventHook` (fire-and-forget observers),
+    :class:`MiddlewareHook` (onion-model pipeline wrappers), or
+    :class:`StreamHook` (streaming iterator wrappers).
 
     Usage::
 
@@ -28,11 +37,18 @@ class HookManager:
         manager.register_middleware("on_llm_call", AuthMiddleware(), name="auth",
                          priority=0, scope="llm:*")
 
+        # Stream hooks:
+        manager.register_stream("on_llm_stream", LoggingStreamHook(), name="log_stream")
+
         # Fire event hooks:
         await manager.emit("after_llm", ctx)
 
         # Run middleware pipeline:
         result = await manager.dispatch("on_llm_call", ctx, lambda c: llm.chat(c.input))
+
+        # Run stream pipeline:
+        async for event in manager.stream("on_llm_stream", ctx, llm_stream):
+            print(event.type, event.data)
     """
 
     def __init__(self) -> None:
@@ -92,6 +108,34 @@ class HookManager:
             priority=priority,
             scope=scope,
             hook_type=HookType.EVENT,
+        )
+        self._registrations.setdefault(event, []).append(registration)
+        self._registrations[event].sort(key=lambda r: r.priority)
+        return registration
+
+    def register_stream(
+        self,
+        event: str,
+        hook: StreamHook,
+        *,
+        name: str | None = None,
+        priority: int = 100,
+        scope: str = "*",
+    ) -> HookRegistration:
+        """Register a :class:`StreamHook` for lifecycle *event*.
+
+        Stream hooks wrap an ``AsyncIterator[StreamEvent]`` to transform
+        or observe streaming LLM output.
+
+        Returns the :class:`HookRegistration` for later unregistration.
+        """
+        registration = HookRegistration(
+            name=name or type(hook).__name__,
+            event=event,
+            hook=hook,
+            priority=priority,
+            scope=scope,
+            hook_type=HookType.STREAM,
         )
         self._registrations.setdefault(event, []).append(registration)
         self._registrations[event].sort(key=lambda r: r.priority)
@@ -175,6 +219,22 @@ class HookManager:
                 pipeline.add(reg.hook)
         return pipeline
 
+    def build_stream_pipeline(
+        self, event: str, *, scope: str | None = None
+    ) -> StreamPipeline:
+        """Build a :class:`StreamPipeline` for *event* (stream hooks only).
+
+        When *scope* is given, hooks are filtered to those whose ``scope``
+        pattern matches *scope*.
+
+        Hooks are added in priority order.
+        """
+        pipeline = StreamPipeline()
+        for reg in self.get_registrations(event, scope=scope):
+            if isinstance(reg.hook, StreamHook):
+                pipeline.add(reg.hook)
+        return pipeline
+
     async def emit(self, event: str, ctx: HookContext) -> None:
         """Fire all registered event hooks for *event*.
 
@@ -208,3 +268,28 @@ class HookManager:
         """
         pipeline = self.build_middleware_pipeline(event, scope=scope)
         return await pipeline.run(ctx, target)
+
+    async def stream(
+        self,
+        event: str,
+        ctx: HookContext,
+        stream: AsyncIterator[StreamEvent],
+        *,
+        scope: str | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Run the stream pipeline for *event*, wrapping *stream*.
+
+        Stream hooks execute in onion-model order (priority ascending),
+        wrapping the upstream ``AsyncIterator[StreamEvent]``.
+
+        Usage::
+
+            async for event in manager.stream(
+                "on_llm_stream", ctx, llm_stream,
+                scope="llm:gpt-4",
+            ):
+                print(event.type, event.data)
+        """
+        pipeline = self.build_stream_pipeline(event, scope=scope)
+        async for event in pipeline.run(ctx, stream):
+            yield event
