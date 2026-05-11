@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from zero_agent.hooks.base import HookRegistration, MiddlewareHook
+from zero_agent.hooks.base import EventHook, HookRegistration, HookType, MiddlewareHook
+from zero_agent.hooks.context import HookContext
+from zero_agent.hooks.event_pipeline import EventPipeline
 from zero_agent.hooks.pipeline import HookPipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
@@ -9,19 +11,24 @@ from zero_agent.hooks.scopes import match_scope
 class HookManager:
     """Central registry that groups hooks by event and builds pipelines.
 
-    Hooks are :class:`MiddlewareHook` instances.  A :class:`HookPipeline`
-    is built on demand for each lifecycle event, with optional **scope**
-    filtering.
+    Hooks can be :class:`EventHook` (fire-and-forget observers) or
+    :class:`MiddlewareHook` (onion-model pipeline wrappers).
 
     Usage::
 
         manager = HookManager()
-        manager.register("on_llm_call", LoggingMiddleware(), name="log")
-        manager.register(
-            "on_llm_call", auth_mw, name="auth",
-            priority=0, scope="llm:*", error_policy=HookErrorPolicy.FAIL_CLOSE,
-        )
 
+        # Event hooks (fire-and-forget):
+        manager.register_event("after_llm", LoggingEventHook(), name="log")
+
+        # Middleware hooks (onion model):
+        manager.register("on_llm_call", AuthMiddleware(), name="auth",
+                         priority=0, scope="llm:*")
+
+        # Fire event hooks:
+        await manager.emit("after_llm", ctx)
+
+        # Run middleware pipeline:
         pipeline = manager.build_pipeline("on_llm_call", scope="llm:gpt-4")
         result = await pipeline.run(ctx, lambda c: llm.chat(c.input))
     """
@@ -56,6 +63,33 @@ class HookManager:
             priority=priority,
             scope=scope,
             error_policy=error_policy,
+        )
+        self._registrations.setdefault(event, []).append(registration)
+        self._registrations[event].sort(key=lambda r: r.priority)
+        return registration
+
+    def register_event(
+        self,
+        event: str,
+        handler: EventHook,
+        *,
+        name: str | None = None,
+        priority: int = 100,
+        scope: str = "*",
+    ) -> HookRegistration:
+        """Register a fire-and-forget :class:`EventHook` for lifecycle *event*.
+
+        Event hooks observe without being able to modify or abort the pipeline.
+
+        Returns the :class:`HookRegistration` for later unregistration.
+        """
+        registration = HookRegistration(
+            name=name or handler.__class__.__name__,
+            event=event,
+            hook=handler,
+            priority=priority,
+            scope=scope,
+            hook_type=HookType.EVENT,
         )
         self._registrations.setdefault(event, []).append(registration)
         self._registrations[event].sort(key=lambda r: r.priority)
@@ -111,7 +145,7 @@ class HookManager:
     def build_pipeline(
         self, event: str, *, scope: str | None = None
     ) -> HookPipeline:
-        """Build a :class:`HookPipeline` for *event*.
+        """Build a :class:`HookPipeline` for *event* (middleware hooks only).
 
         When *scope* is given, hooks are filtered to those whose ``scope``
         pattern matches *scope*.
@@ -121,5 +155,29 @@ class HookManager:
         """
         pipeline = HookPipeline()
         for reg in self.get_registrations(event, scope=scope):
-            pipeline.add(reg.hook, error_policy=reg.error_policy)
+            if isinstance(reg.hook, MiddlewareHook):
+                pipeline.add(reg.hook, error_policy=reg.error_policy)
         return pipeline
+
+    def build_event_pipeline(
+        self, event: str, *, scope: str | None = None
+    ) -> EventPipeline:
+        """Build an :class:`EventPipeline` for *event* (event hooks only).
+
+        When *scope* is given, hooks are filtered to those whose ``scope``
+        pattern matches *scope*.
+        """
+        pipeline = EventPipeline()
+        for reg in self.get_registrations(event, scope=scope):
+            if isinstance(reg.hook, EventHook):
+                pipeline.add(reg.hook)
+        return pipeline
+
+    async def emit(self, event: str, ctx: HookContext) -> None:
+        """Fire all registered event hooks for *event*.
+
+        Each :class:`EventHook` receives the context but cannot modify
+        or abort the pipeline.  Errors are isolated per-hook.
+        """
+        pipeline = self.build_event_pipeline(event)
+        await pipeline.run(ctx)

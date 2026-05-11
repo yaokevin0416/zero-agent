@@ -8,11 +8,12 @@ from typing import Any
 import pytest
 
 from zero_agent.agent.react import ReActAgent, _identity, _return_input
-from zero_agent.hooks.base import MiddlewareHook
+from zero_agent.hooks.base import EventHook, MiddlewareHook
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.manager import HookManager
 from zero_agent.hooks.middleware import MetricsMiddleware, RetryMiddleware, TracingMiddleware
+from zero_agent.hooks.event_pipeline import EventPipeline
 from zero_agent.hooks.pipeline import HookPipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
@@ -1154,3 +1155,211 @@ class TestTracingMiddleware:
         assert result == "done"
         assert ctx.metadata["tracing"]["trace_id"] == existing_id
         assert "span_id" in ctx.metadata["tracing"]
+
+# ------------------------------------------------------------------
+# EventHook tests
+# ------------------------------------------------------------------
+
+
+class _ObserverHook(EventHook):
+    """EventHook that appends ctx to a list."""
+
+    def __init__(self, target: list):
+        self.target = target
+
+    async def on_event(self, ctx: HookContext) -> None:
+        self.target.append(ctx)
+
+
+class _TagHook(EventHook):
+    """EventHook that appends a tag to a list."""
+
+    def __init__(self, target: list, tag: object):
+        self.target = target
+        self.tag = tag
+
+    async def on_event(self, ctx: HookContext) -> None:
+        self.target.append(self.tag)
+
+
+class _FailingHook(EventHook):
+    """EventHook that always raises."""
+
+    async def on_event(self, ctx: HookContext) -> None:
+        raise ValueError("event hook failed")
+
+
+class _MetaTagHook(EventHook):
+    """EventHook that writes to metadata."""
+
+    def __init__(self, key: str, value: object):
+        self.key = key
+        self.value = value
+
+    async def on_event(self, ctx: HookContext) -> None:
+        ctx.metadata[self.key] = self.value
+
+
+class TestEventPipeline:
+    def test_sequential_execution(self):
+        pipeline = EventPipeline()
+        order: list = []
+
+        pipeline.add(_TagHook(order, 1))
+        pipeline.add(_TagHook(order, 2))
+        pipeline.add(_TagHook(order, 3))
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert order == [1, 2, 3]
+
+    def test_error_isolation(self):
+        pipeline = EventPipeline()
+        order: list = []
+
+        pipeline.add(_TagHook(order, 1))
+        pipeline.add(_FailingHook())
+        pipeline.add(_TagHook(order, 2))
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert order == [1, 2]
+
+    def test_empty_pipeline_noop(self):
+        pipeline = EventPipeline()
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+
+    def test_event_hook_can_mutate_metadata(self):
+        pipeline = EventPipeline()
+        pipeline.add(_MetaTagHook("my_key", "my_value"))
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert ctx.metadata["my_key"] == "my_value"
+
+
+class TestHookManagerEventHooks:
+    def test_register_event_and_emit(self):
+        manager = HookManager()
+        received: list = []
+
+        manager.register_event("after_llm", _ObserverHook(received), name="obs")
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(manager.emit("after_llm", ctx))
+
+        assert len(received) == 1
+        assert received[0].input == "test"
+
+    def test_emit_orders_by_priority(self):
+        manager = HookManager()
+        order: list = []
+
+        manager.register_event("after_llm", _TagHook(order, 200), priority=200)
+        manager.register_event("after_llm", _TagHook(order, 100), priority=100)
+        manager.register_event("after_llm", _TagHook(order, 0), priority=0)
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(manager.emit("after_llm", ctx))
+
+        assert order == [0, 100, 200]
+
+    def test_emit_error_isolation(self):
+        manager = HookManager()
+        order: list = []
+
+        manager.register_event("after_llm", _TagHook(order, 1))
+        manager.register_event("after_llm", _FailingHook())
+        manager.register_event("after_llm", _TagHook(order, 2))
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(manager.emit("after_llm", ctx))
+
+        assert order == [1, 2]
+
+    def test_emit_no_hooks_noop(self):
+        manager = HookManager()
+        ctx = _make_ctx("nonexistent", input="test")
+        asyncio.get_event_loop().run_until_complete(manager.emit("nonexistent", ctx))
+
+    def test_emit_with_scope_filtering(self):
+        manager = HookManager()
+        called: list = []
+
+        manager.register_event("after_tool", _TagHook(called, "global"), scope="*")
+        manager.register_event("after_tool", _TagHook(called, "calc"), scope="tool:calculator")
+
+        ctx = _make_ctx("after_tool", input={})
+
+        asyncio.get_event_loop().run_until_complete(manager.emit("after_tool", ctx))
+        assert called == ["global", "calc"]
+
+        called.clear()
+        ctx = _make_ctx("after_tool", input={})
+        ctx.event_name = "after_tool"
+        ctx.state["tool_name"] = "bash"
+        # emit() doesn't take scope param — use build_event_pipeline directly
+        pipeline = manager.build_event_pipeline("after_tool", scope="tool:bash")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert called == ["global"]
+
+    def test_emit_includes_scope_parameter(self):
+        manager = HookManager()
+        called: list = []
+
+        manager.register_event("after_tool", _TagHook(called, "global"), scope="*")
+        manager.register_event("after_tool", _TagHook(called, "calc"), scope="tool:calculator")
+
+        ctx = _make_ctx("after_tool", input={})
+
+        pipeline = manager.build_event_pipeline("after_tool", scope="tool:calculator")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert called == ["global", "calc"]
+
+        called.clear()
+        pipeline = manager.build_event_pipeline("after_tool", scope="tool:bash")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx))
+        assert called == ["global"]
+
+    def test_unregister_event_hook(self):
+        manager = HookManager()
+        received: list = []
+
+        manager.register_event("after_llm", _ObserverHook(received), name="my_event")
+        manager.unregister("my_event")
+
+        ctx = _make_ctx("after_llm", input="test")
+        asyncio.get_event_loop().run_until_complete(manager.emit("after_llm", ctx))
+
+        assert len(received) == 0
+
+    def test_event_and_middleware_coexist(self):
+        manager = HookManager()
+        event_order: list = []
+        mw_order: list = []
+
+        manager.register_event("on_llm_call", _TagHook(event_order, "event"), priority=50, name="e")
+        manager.register("on_llm_call", _OrderHook(mw_order, "mw"), priority=100, name="m")
+
+        ctx = _make_ctx("on_llm_call", input=[])
+        asyncio.get_event_loop().run_until_complete(manager.emit("on_llm_call", ctx))
+
+        pipeline = manager.build_pipeline("on_llm_call")
+        asyncio.get_event_loop().run_until_complete(pipeline.run(ctx, _identity))
+
+        assert event_order == ["event"]
+        assert mw_order == ["mw"]
+
+    def test_has_hooks_considers_both_types(self):
+        manager = HookManager()
+
+        manager.register_event("after_llm", _TagHook([], 1), name="e")
+        assert manager.has_hooks("after_llm")
+
+        manager2 = HookManager()
+        manager2.register("on_llm_call", _OrderHook([], 1), name="m")
+        assert manager2.has_hooks("on_llm_call")
+
+        manager3 = HookManager()
+        assert not manager3.has_hooks("on_llm_call")
