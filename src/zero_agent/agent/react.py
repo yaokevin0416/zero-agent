@@ -117,11 +117,11 @@ class ReActAgent(BaseAgent):
             input=kwargs,
             state={"tool_name": tool_name, "tool_call_id": tc.id},
         )
-        pipeline = self._hook_manager.build_pipeline("on_tool_call", scope=tool_scope)
         try:
-            output = await pipeline.run(
-                ctx,
+            output = await self._hook_manager.dispatch(
+                "on_tool_call", ctx,
                 lambda c: self.tools.execute(c.state["tool_name"], **c.input),
+                scope=tool_scope,
             )
         except AgentInterrupted:
             raise
@@ -145,9 +145,7 @@ class ReActAgent(BaseAgent):
             input=prompt,
             output=result,
         )
-        pipeline = self._hook_manager.build_pipeline("on_agent_end")
-        updated = await pipeline.run(ctx, _identity)
-        return updated
+        return await self._hook_manager.dispatch("on_agent_end", ctx, _identity)
 
     # ------------------------------------------------------------------
     # Public API
@@ -170,9 +168,8 @@ class ReActAgent(BaseAgent):
             input=prompt,
             agent_state=agent_state,
         )
-        pipeline = self._hook_manager.build_pipeline("on_user_message")
         try:
-            prompt = await pipeline.run(ctx, _return_input)
+            prompt = await self._hook_manager.dispatch("on_user_message", ctx, _return_input)
             agent_state.prompt = prompt
         except AgentInterrupted as abort:
             yield abort.reason
@@ -206,8 +203,7 @@ class ReActAgent(BaseAgent):
                             output=chunk,
                             agent_state=agent_state,
                         )
-                        chunk_pipeline = self._hook_manager.build_pipeline("on_llm_chunk")
-                        updated = await chunk_pipeline.run(chunk_ctx, _identity)
+                        updated = await self._hook_manager.dispatch("on_llm_chunk", chunk_ctx, _identity)
                         chunk = updated
 
                     if chunk.reasoning_content:
@@ -256,9 +252,8 @@ class ReActAgent(BaseAgent):
                 input=agent_state.messages,
                 agent_state=agent_state,
             )
-            pipeline = self._hook_manager.build_pipeline("on_llm_call")
             try:
-                response = await pipeline.run(ctx, _do_llm_call)
+                response = await self._hook_manager.dispatch("on_llm_call", ctx, _do_llm_call)
             except AgentInterrupted as abort:
                 for chunk_text in streaming_buffer:
                     yield chunk_text
