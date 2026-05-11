@@ -137,7 +137,7 @@ class ReActAgent(BaseAgent):
                 await self.memory.add(msg)
 
     async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
-        """Run the agent_end pipeline and return the (possibly modified) result."""
+        """Run the agent_end event hooks and return the result."""
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
@@ -145,7 +145,8 @@ class ReActAgent(BaseAgent):
             input=prompt,
             output=result,
         )
-        return await self._hook_manager.dispatch("on_agent_end", ctx, _identity)
+        await self._hook_manager.emit("on_agent_end", ctx)
+        return result
 
     # ------------------------------------------------------------------
     # Public API
@@ -160,7 +161,7 @@ class ReActAgent(BaseAgent):
             run_id=run_id,
         )
 
-        # ---- on_user_message pipeline ----
+        # ---- on_user_message event hooks ----
         ctx = HookContext(
             agent_id="react_agent",
             run_id=run_id,
@@ -168,12 +169,7 @@ class ReActAgent(BaseAgent):
             input=prompt,
             agent_state=agent_state,
         )
-        try:
-            prompt = await self._hook_manager.dispatch("on_user_message", ctx, _return_input)
-            agent_state.prompt = prompt
-        except AgentInterrupted as abort:
-            yield abort.reason
-            return
+        await self._hook_manager.emit("on_user_message", ctx)
 
         agent_state.messages = await self._build_messages(agent_state.prompt)
 
@@ -203,8 +199,7 @@ class ReActAgent(BaseAgent):
                             output=chunk,
                             agent_state=agent_state,
                         )
-                        updated = await self._hook_manager.dispatch("on_llm_chunk", chunk_ctx, _identity)
-                        chunk = updated
+                        await self._hook_manager.emit("on_llm_chunk", chunk_ctx)
 
                     if chunk.reasoning_content:
                         if not reasoning_active:

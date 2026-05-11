@@ -247,27 +247,6 @@ class TestHookManager:
 # ------------------------------------------------------------------
 
 
-class _BeforeCaptureHook(MiddlewareHook):
-    """Middleware that captures ctx before calling next."""
-    def __init__(self, target: list):
-        self.target = target
-
-    async def handle(self, ctx: HookContext, next_call: Callable[[HookContext], Awaitable[Any]]) -> Any:
-        self.target.append(ctx)
-        return await next_call(ctx)
-
-
-class _AfterCaptureHook(MiddlewareHook):
-    """Middleware that captures the result after calling next."""
-    def __init__(self, target: list):
-        self.target = target
-
-    async def handle(self, ctx: HookContext, next_call: Callable[[HookContext], Awaitable[Any]]) -> Any:
-        result = await next_call(ctx)
-        self.target.append(result)
-        return result
-
-
 class _FlagAfterHook(MiddlewareHook):
     """Middleware that sets a flag after calling next."""
     def __init__(self):
@@ -325,12 +304,11 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         captured_inputs: list = []
 
-        class StartHook(MiddlewareHook):
-            async def handle(self, ctx: HookContext, next_call: Callable[[HookContext], Awaitable[Any]]) -> Any:
+        class StartHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
                 captured_inputs.append(ctx.input)
-                return await next_call(ctx)
 
-        manager.register("on_user_message", StartHook(), name="start")
+        manager.register_event("on_user_message", StartHook(), name="start")
 
         llm = MockLLM([LLMResponse(content="Hi there!", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -340,37 +318,48 @@ class TestAgentHooksIntegration:
     @pytest.mark.asyncio
     async def test_agent_start_hook_can_modify_prompt(self):
         manager = HookManager()
+        modified: list = []
 
-        manager.register("on_user_message", _ModifyInputHook("modified prompt"), name="modify")
+        class ModifyHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                modified.append(ctx.input)
+
+        manager.register_event("on_user_message", ModifyHook(), name="modify")
 
         llm = MockLLM([LLMResponse(content="response", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
         result = await agent.run("original")
         assert result == "response"
+        assert modified == ["original"]
 
     @pytest.mark.asyncio
-    async def test_agent_start_hook_abort(self):
+    async def test_agent_start_hook_event_runs(self):
+        """Event hooks on on_user_message fire but cannot abort the agent."""
         manager = HookManager()
+        fired: list = []
 
-        manager.register("on_user_message", _AbortHook("blocked at start"), name="abort")
+        class AlwaysFire(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                fired.append(ctx.input)
 
-        llm = MockLLM([LLMResponse(content="should not reach", finish_reason="stop")])
+        manager.register_event("on_user_message", AlwaysFire(), name="fire")
+
+        llm = MockLLM([LLMResponse(content="still runs", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
         result = await agent.run("Hi")
-        assert result == "blocked at start"
+        assert result == "still runs"
+        assert fired == ["Hi"]
 
     @pytest.mark.asyncio
     async def test_agent_end_hook(self):
         manager = HookManager()
         end_results: list = []
 
-        class EndHook(MiddlewareHook):
-            async def handle(self, ctx: HookContext, next_call: Callable[[HookContext], Awaitable[Any]]) -> Any:
-                result = await next_call(ctx)
-                end_results.append(result)
-                return result
+        class EndHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                end_results.append(ctx.output)
 
-        manager.register("on_agent_end", EndHook(), name="end")
+        manager.register_event("on_agent_end", EndHook(), name="end")
 
         llm = MockLLM([LLMResponse(content="final answer", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
@@ -380,13 +369,18 @@ class TestAgentHooksIntegration:
     @pytest.mark.asyncio
     async def test_agent_end_hook_fires(self):
         manager = HookManager()
-        hook = _FlagAfterHook()
-        manager.register("on_agent_end", hook, name="end")
+        results: list = []
+
+        class EndHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                results.append(ctx.output)
+
+        manager.register_event("on_agent_end", EndHook(), name="end")
 
         llm = MockLLM([LLMResponse(content="original", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
         result = await agent.run("Q")
-        assert hook.called
+        assert results == ["original"]
         assert "original" in result
 
     @pytest.mark.asyncio
@@ -598,10 +592,9 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         order: list = []
 
-        class StartHook(MiddlewareHook):
-            async def handle(self, ctx, next_call):
+        class StartHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
                 order.append("start")
-                return await next_call(ctx)
 
         class LLMBeforeHook(MiddlewareHook):
             async def handle(self, ctx, next_call):
@@ -625,18 +618,16 @@ class TestAgentHooksIntegration:
                 order.append("tool_after")
                 return result
 
-        class EndHook(MiddlewareHook):
-            async def handle(self, ctx, next_call):
-                result = await next_call(ctx)
+        class EndHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
                 order.append("end")
-                return result
 
-        manager.register("on_user_message", StartHook(), name="start")
+        manager.register_event("on_user_message", StartHook(), name="start")
         manager.register("on_llm_call", LLMBeforeHook(), name="llm_before", priority=0)
         manager.register("on_llm_call", LLMAfterHook(), name="llm_after", priority=200)
         manager.register("on_tool_call", ToolBeforeHook(), name="tool_before", priority=0)
         manager.register("on_tool_call", ToolAfterHook(), name="tool_after", priority=200)
-        manager.register("on_agent_end", EndHook(), name="end")
+        manager.register_event("on_agent_end", EndHook(), name="end")
 
         llm = MockLLM([
             LLMResponse(
@@ -666,13 +657,11 @@ class TestAgentHooksIntegration:
         manager = HookManager()
         end_results: list = []
 
-        class EndHook(MiddlewareHook):
-            async def handle(self, ctx, next_call):
-                result = await next_call(ctx)
-                end_results.append(result)
-                return result
+        class EndHook(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                end_results.append(ctx.output)
 
-        manager.register("on_agent_end", EndHook(), name="end")
+        manager.register_event("on_agent_end", EndHook(), name="end")
 
         infinite_tool_call = LLMResponse(
             content="",
@@ -688,17 +677,24 @@ class TestAgentHooksIntegration:
         assert "maximum iterations" in end_results[0]
 
     @pytest.mark.asyncio
-    async def test_stream_agent_start_abort(self):
+    async def test_stream_agent_start_event_fires(self):
+        """Event hooks on on_user_message fire but do not abort the stream."""
         manager = HookManager()
+        fired: list = []
 
-        manager.register("on_user_message", _AbortHook("stream blocked"), name="abort")
+        class StartEvent(EventHook):
+            async def on_event(self, ctx: HookContext) -> None:
+                fired.append(ctx.input)
+
+        manager.register_event("on_user_message", StartEvent(), name="start")
 
         llm = MockLLM([LLMResponse(content="x", finish_reason="stop")])
         agent = ReActAgent(llm=llm, hook_manager=manager)
         chunks = []
         async for chunk in agent.stream("hi"):
             chunks.append(chunk)
-        assert "stream blocked" in chunks
+        assert "x" in chunks
+        assert fired == ["hi"]
 
     @pytest.mark.asyncio
     async def test_stream_tool_hooks(self):
