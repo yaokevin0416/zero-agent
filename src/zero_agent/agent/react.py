@@ -111,7 +111,6 @@ class ReActAgent(BaseAgent):
         tool_scope = f"tool:{tool_name}"
 
         ctx = HookContext(
-            agent_id="react_agent",
             run_id=run_id,
             event_name="on_tool_call",
             input=kwargs,
@@ -139,7 +138,6 @@ class ReActAgent(BaseAgent):
     async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
         """Run the agent_end event hooks and return the result."""
         ctx = HookContext(
-            agent_id="react_agent",
             run_id=run_id,
             event_name="on_agent_end",
             input=prompt,
@@ -158,12 +156,11 @@ class ReActAgent(BaseAgent):
         agent_state = AgentState(
             system_prompt=self.system_prompt,
             prompt=prompt,
-            run_id=run_id,
+            agent_id="react_agent",
         )
 
         # ---- on_user_message event hooks ----
         ctx = HookContext(
-            agent_id="react_agent",
             run_id=run_id,
             event_name="on_user_message",
             input=prompt,
@@ -192,7 +189,6 @@ class ReActAgent(BaseAgent):
                 async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
                     if self._hook_manager.has_hooks("on_llm_chunk"):
                         chunk_ctx = HookContext(
-                            agent_id="react_agent",
                             run_id=run_id,
                             event_name="on_llm_chunk",
                             input=agent_state.messages,
@@ -241,7 +237,6 @@ class ReActAgent(BaseAgent):
                 )
 
             ctx = HookContext(
-                agent_id="react_agent",
                 run_id=run_id,
                 event_name="on_llm_call",
                 input=agent_state.messages,

@@ -49,7 +49,6 @@ class HookContext:
         ctx.final_result   # on_agent_end
     """
 
-    agent_id: str
     run_id: str
     event_name: str
 

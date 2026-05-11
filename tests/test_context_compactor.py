@@ -57,7 +57,6 @@ def _mk_round(
 
 def _make_ctx(messages: list[Message], system_prompt: str = "sys", prompt: str = "hello") -> HookContext:
     return HookContext(
-        agent_id="test",
         run_id="run",
         event_name="on_llm_call",
         input=messages,
@@ -65,7 +64,7 @@ def _make_ctx(messages: list[Message], system_prompt: str = "sys", prompt: str =
             system_prompt=system_prompt,
             prompt=prompt,
             messages=messages,
-            run_id="run",
+            agent_id="test",
         ),
     )
 

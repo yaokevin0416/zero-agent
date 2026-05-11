@@ -25,7 +25,6 @@ from zero_agent.tool.registry import ToolRegistry
 
 def _make_ctx(event: str, **overrides: object) -> HookContext:
     kwargs = {
-        "agent_id": "test_agent",
         "run_id": str(uuid.uuid4()),
         "event_name": event,
         **overrides,
