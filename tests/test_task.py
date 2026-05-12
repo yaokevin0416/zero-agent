@@ -8,7 +8,7 @@ import pytest
 
 from zero_agent.agent.task import TaskTool
 from zero_agent.llm.base import BaseLLM
-from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
+from zero_agent.llm.types import LLMEventType, LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.tool.base import BaseTool
 from zero_agent.tool.registry import ToolRegistry
 
@@ -52,7 +52,14 @@ class MockLLM(BaseLLM):
         return resp
 
     async def chat_stream(self, messages: list[Message], *, tools: list[ToolDefinition] | None = None) -> AsyncIterator[LLMResponse]:
-        yield await self.chat(messages, tools=tools)
+        resp = await self.chat(messages, tools=tools)
+        if resp.tool_calls:
+            resp.event_type = LLMEventType.TOOL_CALL_END
+        elif resp.reasoning_content:
+            resp.event_type = LLMEventType.REASONING_CHUNK
+        elif resp.content:
+            resp.event_type = LLMEventType.CONTENT_CHUNK
+        yield resp
 
     async def get_context_window(self) -> int:
         return 128000

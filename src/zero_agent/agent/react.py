@@ -12,7 +12,7 @@ from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.manager import HookManager
 from zero_agent.llm.base import BaseLLM
-from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition
+from zero_agent.llm.types import LLMEventType, LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.memory.base import BaseMemory
 from zero_agent.memory.conversation import ConversationMemory
 from zero_agent.skill.registry import SkillRegistry
@@ -136,21 +136,21 @@ class ReActAgent(BaseAgent):
                 await self.memory.add(msg)
 
     async def _run_agent_end_pipeline(self, run_id: str, prompt: str, result: str) -> str:
-        """Run the agent_end event hooks and return the result."""
+        """Run the user_message_end event hooks and return the result."""
         ctx = HookContext(
             run_id=run_id,
-            event_name="on_agent_end",
+            event_name="on_user_message_end",
             input=prompt,
             output=result,
         )
-        await self._hook_manager.emit("on_agent_end", ctx)
+        await self._hook_manager.emit("on_user_message_end", ctx)
         return result
 
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
 
-    async def stream(self, prompt: str) -> AsyncIterator[str]:
+    async def stream(self, prompt: str) -> AsyncIterator[LLMResponse]:
         """Stream the ReAct loop, yielding intermediate outputs."""
         run_id = str(uuid.uuid4())
         agent_state = AgentState(
@@ -159,7 +159,6 @@ class ReActAgent(BaseAgent):
             agent_id="react_agent",
         )
 
-        # ---- on_user_message event hooks ----
         ctx = HookContext(
             run_id=run_id,
             event_name="on_user_message",
@@ -171,118 +170,61 @@ class ReActAgent(BaseAgent):
         agent_state.messages = await self._build_messages(agent_state.prompt)
 
         for _ in range(self.max_iterations):
-            # ---- on_llm_call pipeline (wraps the actual LLM streaming call) ----
-            streaming_buffer: list[str] = []
-            accumulated_parts: list[str] = []
-            accumulated_reasoning_parts: list[str] = []
             tool_calls: list[ToolCall] | None = None
-            finish_reason = ""
-            usage = None
-            reasoning_active = False
+            accumulated_content = ""
+            accumulated_reasoning = ""
 
-            async def _do_llm_call(ctx: HookContext) -> LLMResponse:
-                """Final handler for ``on_llm_call`` pipeline."""
-                nonlocal tool_calls, finish_reason, usage, reasoning_active
-                messages = ctx.input
-                tool_defs = self._tool_definitions()
+            async for chunk in self.llm.chat_stream(
+                agent_state.messages, tools=self._tool_definitions()
+            ):
+                et = chunk.event_type
+                if et == LLMEventType.CONTENT_CHUNK and chunk.content:
+                    accumulated_content += chunk.content
+                elif et == LLMEventType.REASONING_CHUNK and chunk.reasoning_content:
+                    accumulated_reasoning += chunk.reasoning_content
+                elif et == LLMEventType.TOOL_CALL_END and chunk.tool_calls:
+                    tool_calls = chunk.tool_calls
+                yield chunk
 
-                async for chunk in self.llm.chat_stream(messages, tools=tool_defs):
-                    if self._hook_manager.has_hooks("on_llm_chunk"):
-                        chunk_ctx = HookContext(
-                            run_id=run_id,
-                            event_name="on_llm_chunk",
-                            input=agent_state.messages,
-                            output=chunk,
-                            agent_state=agent_state,
-                        )
-                        await self._hook_manager.emit("on_llm_chunk", chunk_ctx)
-
-                    if chunk.reasoning_content:
-                        if not reasoning_active:
-                            streaming_buffer.append("[Thinking]\n")
-                            reasoning_active = True
-                        streaming_buffer.append(chunk.reasoning_content)
-                        accumulated_reasoning_parts.append(chunk.reasoning_content)
-
-                    if chunk.content:
-                        if reasoning_active:
-                            streaming_buffer.append("\n[/Thinking]\n")
-                            reasoning_active = False
-                        streaming_buffer.append(chunk.content)
-                        accumulated_parts.append(chunk.content)
-
-                    if chunk.tool_calls:
-                        if reasoning_active:
-                            streaming_buffer.append("\n[/Thinking]\n")
-                            reasoning_active = False
-                        tool_calls = chunk.tool_calls
-
-                    if chunk.finish_reason:
-                        finish_reason = chunk.finish_reason
-                    if chunk.usage:
-                        usage = chunk.usage
-
-                if reasoning_active:
-                    streaming_buffer.append("\n[/Thinking]\n")
-
-                accumulated_reasoning = "".join(accumulated_reasoning_parts)
-                accumulated_content = "".join(accumulated_parts)
-
-                return LLMResponse(
-                    content=accumulated_content or None,
-                    tool_calls=tool_calls,
-                    finish_reason=finish_reason,
-                    usage=usage,
-                    reasoning_content=accumulated_reasoning or None,
-                )
-
-            ctx = HookContext(
-                run_id=run_id,
-                event_name="on_llm_call",
-                input=agent_state.messages,
-                agent_state=agent_state,
-            )
-            try:
-                response = await self._hook_manager.dispatch("on_llm_call", ctx, _do_llm_call)
-            except AgentInterrupted as abort:
-                for chunk_text in streaming_buffer:
-                    yield chunk_text
-                yield abort.reason
-                return
-
-            for chunk_text in streaming_buffer:
-                yield chunk_text
-
-            if not response.tool_calls:
+            if not tool_calls:
                 agent_state.messages.append(
                     Message(
                         role="assistant",
-                        content=response.content or "",
-                        reasoning_content=response.reasoning_content,
+                        content=accumulated_content or "",
+                        reasoning_content=accumulated_reasoning or None,
                     )
                 )
                 await self._persist_messages(agent_state.messages[1:])
-                await self._run_agent_end_pipeline(run_id, prompt, response.content or "")
+                await self._run_agent_end_pipeline(run_id, prompt, accumulated_content or "")
                 return
 
             agent_state.messages.append(
                 Message(
                     role="assistant",
-                    content=response.content or "",
-                    tool_calls=response.tool_calls,
-                    reasoning_content=response.reasoning_content,
+                    content=accumulated_content or "",
+                    tool_calls=tool_calls,
+                    reasoning_content=accumulated_reasoning or None,
                 )
             )
 
             try:
-                for tc in response.tool_calls:
+                for tc in tool_calls:
                     msg = await self._execute_tool_call(tc, run_id)
-                    yield f"\n[Observation] {msg.content}\n"
+                    yield LLMResponse(
+                        tool_result=msg.content,
+                        event_type=LLMEventType.TOOL_RESULT,
+                    )
                     agent_state.messages.append(msg)
             except AgentInterrupted as abort:
-                yield f"\n{abort.reason}\n"
+                yield LLMResponse(
+                    error=abort.reason,
+                    event_type=LLMEventType.AGENT_ERROR,
+                )
                 return
 
         final = "Agent reached maximum iterations without a final answer."
         final = await self._run_agent_end_pipeline(run_id, prompt, final)
-        yield f"\n{final}"
+        yield LLMResponse(
+            error=final,
+            event_type=LLMEventType.AGENT_ERROR,
+        )

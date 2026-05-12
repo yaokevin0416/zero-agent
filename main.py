@@ -8,9 +8,10 @@ from zero_agent import (
     BashTool,
     CalculatorTool,
     EditFileTool,
+    EventHook,
     HookContext,
     HookManager,
-    MiddlewareHook,
+    LLMEventType,
     OpenAILLM,
     ReActAgent,
     ReadFileTool,
@@ -25,29 +26,18 @@ from zero_agent import (
 load_dotenv()
 
 
-class LogUserMessage:
-    """MiddlewareHook: logs the user message at agent start."""
+class LogUserMessage(EventHook):
+    """EventHook: logs the user message at agent start."""
 
-    async def handle(
-        self,
-        ctx: HookContext,
-        next_call: Callable[[HookContext], Awaitable[Any]],
-    ) -> Any:
+    async def on_event(self, ctx: HookContext) -> None:
         print(f"[agent_start] user prompt: {ctx.input}")
-        return await next_call(ctx)
 
 
-class LogAgentEnd:
-    """MiddlewareHook: logs the final result at agent end."""
+class LogAgentEnd(EventHook):
+    """EventHook: logs the final result at agent end."""
 
-    async def handle(
-        self,
-        ctx: HookContext,
-        next_call: Callable[[HookContext], Awaitable[Any]],
-    ) -> Any:
-        result = await next_call(ctx)
-        print(f"[agent_end] output {len(str(result))}")
-        return result
+    async def on_event(self, ctx: HookContext) -> None:
+        print(f"[agent_end] output: {ctx.output}")
 
 
 class LogToolCall:
@@ -66,12 +56,12 @@ class LogToolCall:
 
 
 def _make_hooks() -> HookManager:
-    """Build a HookManager with example hooks demonstrating all features."""
+    """Build a HookManager with example hooks."""
 
     manager = HookManager()
 
-    manager.register_middleware("on_user_message", LogUserMessage(), name="log_start")
-    manager.register_middleware("on_agent_end", LogAgentEnd(), name="log_end")
+    manager.register_event("on_user_message", LogUserMessage(), name="log_start")
+    manager.register_event("on_user_message_end", LogAgentEnd(), name="log_end")
     manager.register_middleware("on_tool_call", LogToolCall(), name="log_tool")
 
     return manager
@@ -93,7 +83,14 @@ async def main() -> None:
 
     agent = ReActAgent(llm=llm, tools=tools, hook_manager=hook_manager, skill_registry=skill)
     async for chunk in agent.stream("main.py实现什么功能"):
-        print(chunk, end="", flush=True)
+        if chunk.event_type == LLMEventType.CONTENT_CHUNK and chunk.content:
+            print(chunk.content, end="", flush=True)
+        elif chunk.event_type == LLMEventType.REASONING_CHUNK and chunk.reasoning_content:
+            print(chunk.reasoning_content, end="", flush=True)
+        elif chunk.event_type == LLMEventType.TOOL_RESULT and chunk.tool_result:
+            print(f"\n[Tool Result] {chunk.tool_result}", end="", flush=True)
+        elif chunk.event_type == LLMEventType.AGENT_ERROR and chunk.error:
+            print(f"\n[Agent Error] {chunk.error}", end="", flush=True)
     print()
 
 

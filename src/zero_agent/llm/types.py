@@ -8,15 +8,25 @@ from typing import Literal
 class LLMEventType(Enum):
     """Lifecycle event types for streaming :class:`LLMResponse` chunks.
 
-    * ``MESSAGE_START`` / ``MESSAGE_END`` — boundaries of a single LLM
-      streaming response.
-    * ``REASONING_START`` / ``REASONING_CHUNK`` / ``REASONING_END`` —
-      reasoning/thinking block lifecycle (e.g. chain-of-thought).
-    * ``CONTENT_START`` / ``CONTENT_CHUNK`` / ``CONTENT_END`` —
-      final text content block lifecycle.
-    * ``TOOL_CALL_START`` / ``TOOL_CALL_END`` —
-      tool-call block lifecycle.
-    * ``USAGE`` — token-usage statistics available at stream completion.
+    Each event type maps to a dedicated field on :class:`LLMResponse`:
+
+    +---------------------+-----------------------------+
+    | event_type          | LLMResponse field           |
+    +=====================+=============================+
+    | MESSAGE_START       | (boundary marker)           |
+    | MESSAGE_END         | ``finish_reason``           |
+    | REASONING_START     | (boundary marker)           |
+    | REASONING_CHUNK     | ``reasoning_content``       |
+    | REASONING_END       | (boundary marker)           |
+    | CONTENT_START       | (boundary marker)           |
+    | CONTENT_CHUNK       | ``content``                 |
+    | CONTENT_END         | (boundary marker)           |
+    | TOOL_CALL_START     | (boundary marker)           |
+    | TOOL_CALL_END       | ``tool_calls``              |
+    | TOOL_RESULT         | ``tool_result``             |
+    | AGENT_ERROR         | ``error``                   |
+    | USAGE               | ``usage``                   |
+    +---------------------+-----------------------------+
     """
 
     MESSAGE_START = "message_start"
@@ -29,6 +39,8 @@ class LLMEventType(Enum):
     CONTENT_END = "content_end"
     TOOL_CALL_START = "tool_call_start"
     TOOL_CALL_END = "tool_call_end"
+    TOOL_RESULT = "tool_result"
+    AGENT_ERROR = "agent_error"
     USAGE = "usage"
 
 
@@ -65,8 +77,10 @@ class Usage:
 @dataclass
 class LLMResponse:
     content: str | None = None
+    reasoning_content: str | None = None
     tool_calls: list[ToolCall] | None = None
+    tool_result: str | None = None
+    error: str | None = None
     finish_reason: str = ""
     usage: Usage | None = None
-    reasoning_content: str | None = None
     event_type: LLMEventType | None = None

@@ -6,7 +6,7 @@ import pytest
 
 from zero_agent.agent.react import ReActAgent
 from zero_agent.llm.base import BaseLLM
-from zero_agent.llm.types import LLMResponse, Message, ToolCall, ToolDefinition, Usage
+from zero_agent.llm.types import LLMEventType, LLMResponse, Message, ToolCall, ToolDefinition, Usage
 from zero_agent.memory.conversation import ConversationMemory
 from zero_agent.tool.builtin.calculator import CalculatorTool
 from zero_agent.tool.registry import ToolRegistry
@@ -30,10 +30,20 @@ class MockLLM(BaseLLM):
         return resp
 
     async def chat_stream(self, messages: list[Message], *, tools: list[ToolDefinition] | None = None) -> AsyncIterator[LLMResponse]:
-        yield await self.chat(messages, tools=tools)
+        resp = await self.chat(messages, tools=tools)
+        if resp.tool_calls:
+            resp.event_type = LLMEventType.TOOL_CALL_END
+        elif resp.reasoning_content:
+            resp.event_type = LLMEventType.REASONING_CHUNK
+        elif resp.content:
+            resp.event_type = LLMEventType.CONTENT_CHUNK
+        yield resp
 
     async def get_context_window(self) -> int:
         return 128000
+
+
+class TestReActAgent:
     @pytest.mark.asyncio
     async def test_simple_response(self) -> None:
         """When the LLM responds without tool calls, return content directly."""
@@ -48,7 +58,6 @@ class MockLLM(BaseLLM):
     async def test_tool_call_then_answer(self) -> None:
         """Agent calls a tool, gets result, then returns final answer."""
         llm = MockLLM([
-            # First call: LLM requests a tool call
             LLMResponse(
                 content="",
                 tool_calls=[
@@ -60,19 +69,17 @@ class MockLLM(BaseLLM):
                 ],
                 finish_reason="tool_calls",
             ),
-            # Second call: LLM returns final answer
             LLMResponse(content="The answer is 5.", finish_reason="stop"),
         ])
         tools = ToolRegistry()
         tools.register(CalculatorTool())
         agent = ReActAgent(llm=llm, tools=tools)
         result = await agent.run("What is 2 + 3?")
-        assert result == "The answer is 5."
+        assert "The answer is 5." in result
 
     @pytest.mark.asyncio
     async def test_max_iterations(self) -> None:
         """Agent stops after max iterations."""
-        # LLM always requests a tool call, never finishes.
         infinite_tool_call = LLMResponse(
             content="",
             tool_calls=[

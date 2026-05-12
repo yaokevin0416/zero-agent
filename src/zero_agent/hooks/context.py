@@ -30,7 +30,7 @@ class HookContext:
     | on_llm_call      | ``list[Message]``         | ``LLMResponse``       |
     | on_llm_chunk     | ``list[Message]``         | ``LLMResponse``       |
     | on_tool_call     | ``dict`` (kwargs)         | ``str`` (result)      |
-    | on_agent_end     | ``str`` (prompt)          | ``str`` (result)      |
+    | on_user_message_end | ``str`` (prompt)        | ``str`` (result)      |
     +------------------+---------------------------+-----------------------+
 
     ``on_user_message`` only has ``input`` populated.  All other events
@@ -46,7 +46,7 @@ class HookContext:
         ctx.response       # on_llm_call / on_llm_chunk
         ctx.tool_args      # on_tool_call
         ctx.tool_result    # on_tool_call
-        ctx.final_result   # on_agent_end
+        ctx.final_result   # on_user_message_end
     """
 
     run_id: str
@@ -92,5 +92,5 @@ class HookContext:
 
     @property
     def final_result(self) -> str:
-        """Agent final output text.  Relevant for ``on_agent_end``."""
+        """Agent final output text.  Relevant for ``on_user_message_end``."""
         return self.output  # type: ignore[return-value]
