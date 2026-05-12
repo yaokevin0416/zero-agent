@@ -7,6 +7,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.policies import HookErrorPolicy
+from zero_agent.llm.types import LLMResponse
 
 
 class HookType(Enum):
@@ -17,7 +18,7 @@ class HookType(Enum):
     * ``MIDDLEWARE`` — onion-model hooks that wrap the execution
       pipeline and can mutate context, short-circuit, or abort.
     * ``STREAM`` — streaming hooks that wrap an
-      ``AsyncIterator[StreamEvent]`` and yield transformed events.
+      ``AsyncIterator[LLMResponse]`` and yield transformed responses.
     """
 
     EVENT = "event"
@@ -70,37 +71,25 @@ class HookRegistration:
     hook_type: HookType = HookType.MIDDLEWARE
 
 
-@dataclass
-class StreamEvent:
-    """A single event in a streaming pipeline.
-
-    ``type`` categorises the payload (e.g. ``"token"``, ``"tool_chunk"``,
-    ``"tool_call"``), and ``data`` carries the content.
-    """
-
-    type: str
-    data: Any
-
-
 @runtime_checkable
 class StreamHook(Protocol):
     """Streaming middleware hook — wraps an async iterator.
 
     Unlike :class:`MiddlewareHook`, which takes a ``next_call`` and returns
     a single result (onion model), StreamHook wraps an
-    ``AsyncIterator[StreamEvent]`` and yields transformed events.
+    ``AsyncIterator[LLMResponse]`` and yields transformed responses.
 
     Usage::
 
         class LoggingStreamHook:
             async def process(self, ctx, stream):
-                async for event in stream:
-                    print(f"[{event.type}] {event.data}")
-                    yield event
+                async for chunk in stream:
+                    print(f"[{chunk.event_type}] {chunk.content}")
+                    yield chunk
     """
 
     async def process(
         self,
         ctx: HookContext,
-        stream: AsyncIterator[StreamEvent],
-    ) -> AsyncIterator[StreamEvent]: ...
+        stream: AsyncIterator[LLMResponse],
+    ) -> AsyncIterator[LLMResponse]: ...

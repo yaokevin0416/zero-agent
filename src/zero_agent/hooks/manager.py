@@ -8,7 +8,6 @@ from zero_agent.hooks.base import (
     HookRegistration,
     HookType,
     MiddlewareHook,
-    StreamEvent,
     StreamHook,
 )
 from zero_agent.hooks.context import HookContext
@@ -17,6 +16,7 @@ from zero_agent.hooks.middleware_pipeline import MiddlewarePipeline
 from zero_agent.hooks.policies import HookErrorPolicy
 from zero_agent.hooks.scopes import match_scope
 from zero_agent.hooks.stream_pipeline import StreamPipeline
+from zero_agent.llm.types import LLMResponse
 
 
 class HookManager:
@@ -47,8 +47,8 @@ class HookManager:
         result = await manager.dispatch("on_llm_call", ctx, lambda c: llm.chat(c.input))
 
         # Run stream pipeline:
-        async for event in manager.stream("on_llm_stream", ctx, llm_stream):
-            print(event.type, event.data)
+        async for chunk in manager.stream("on_llm_stream", ctx, llm_stream):
+            print(chunk.event_type, chunk.content)
     """
 
     def __init__(self) -> None:
@@ -124,7 +124,7 @@ class HookManager:
     ) -> HookRegistration:
         """Register a :class:`StreamHook` for lifecycle *event*.
 
-        Stream hooks wrap an ``AsyncIterator[StreamEvent]`` to transform
+        Stream hooks wrap an ``AsyncIterator[LLMResponse]`` to transform
         or observe streaming LLM output.
 
         Returns the :class:`HookRegistration` for later unregistration.
@@ -273,23 +273,23 @@ class HookManager:
         self,
         event: str,
         ctx: HookContext,
-        stream: AsyncIterator[StreamEvent],
+        stream: AsyncIterator[LLMResponse],
         *,
         scope: str | None = None,
-    ) -> AsyncIterator[StreamEvent]:
+    ) -> AsyncIterator[LLMResponse]:
         """Run the stream pipeline for *event*, wrapping *stream*.
 
         Stream hooks execute in onion-model order (priority ascending),
-        wrapping the upstream ``AsyncIterator[StreamEvent]``.
+        wrapping the upstream ``AsyncIterator[LLMResponse]``.
 
         Usage::
 
-            async for event in manager.stream(
+            async for chunk in manager.stream(
                 "on_llm_stream", ctx, llm_stream,
                 scope="llm:gpt-4",
             ):
-                print(event.type, event.data)
+                print(chunk.event_type, chunk.content)
         """
         pipeline = self.build_stream_pipeline(event, scope=scope)
-        async for event in pipeline.run(ctx, stream):
-            yield event
+        async for chunk in pipeline.run(ctx, stream):
+            yield chunk

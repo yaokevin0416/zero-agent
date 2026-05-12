@@ -174,8 +174,16 @@ class ReActAgent(BaseAgent):
             accumulated_content = ""
             accumulated_reasoning = ""
 
-            async for chunk in self.llm.chat_stream(
-                agent_state.messages, tools=self._tool_definitions()
+            ctx = HookContext(
+                run_id=run_id,
+                event_name="on_llm_stream",
+                input=agent_state.messages,
+                agent_state=agent_state,
+            )
+            async for chunk in self._hook_manager.stream(
+                "on_llm_stream",
+                ctx,
+                self.llm.chat_stream(agent_state.messages, tools=self._tool_definitions()),
             ):
                 et = chunk.event_type
                 if et == LLMEventType.CONTENT_CHUNK and chunk.content:

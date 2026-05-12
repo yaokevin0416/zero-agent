@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from zero_agent.hooks.base import StreamEvent, StreamHook
+from zero_agent.hooks.base import StreamHook
 from zero_agent.hooks.context import HookContext
+from zero_agent.llm.types import LLMResponse
 
 
 class StreamPipeline:
@@ -20,8 +21,8 @@ class StreamPipeline:
         pipeline.add(LoggingStreamHook())
         pipeline.add(TracingStreamHook())
 
-        async for event in pipeline.run(ctx, llm_stream):
-            print(event.type, event.data)
+        async for chunk in pipeline.run(ctx, llm_stream):
+            print(chunk.event_type, chunk.content)
     """
 
     def __init__(self) -> None:
@@ -34,9 +35,9 @@ class StreamPipeline:
     async def run(
         self,
         ctx: HookContext,
-        stream: AsyncIterator[StreamEvent],
-    ) -> AsyncIterator[StreamEvent]:
-        """Chain *stream* through all hooks, yielding transformed events.
+        stream: AsyncIterator[LLMResponse],
+    ) -> AsyncIterator[LLMResponse]:
+        """Chain *stream* through all hooks, yielding transformed responses.
 
         Hooks execute outermost-first: the first ``add``-ed hook receives
         the raw stream from the caller, and the last ``add``-ed hook
@@ -45,5 +46,5 @@ class StreamPipeline:
         wrapped = stream
         for hook in reversed(self._hooks):
             wrapped = hook.process(ctx, wrapped)
-        async for event in wrapped:
-            yield event
+        async for chunk in wrapped:
+            yield chunk
