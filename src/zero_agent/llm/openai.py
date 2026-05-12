@@ -7,6 +7,7 @@ from openai import AsyncOpenAI
 from zero_agent.config import settings
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import (
+    LLMEventType,
     LLMResponse,
     Message,
     ToolCall,
@@ -151,7 +152,14 @@ class OpenAILLM(BaseLLM):
 
         accumulated_tool_calls: dict[int, dict] = {}
 
+        in_reasoning = False
+        in_content = False
+        in_tool_call = False
+
         stream = await self._client.chat.completions.create(**kwargs)
+
+        yield LLMResponse(event_type=LLMEventType.MESSAGE_START)
+
         async for chunk in stream:
             if not chunk.choices:
                 continue
@@ -159,8 +167,36 @@ class OpenAILLM(BaseLLM):
             delta = choice.delta
 
             content = delta.content if delta.content else None
+            reasoning_content = getattr(delta, "reasoning_content", None) or None
+            finish_reason = choice.finish_reason or ""
+            has_tool_delta = bool(delta.tool_calls)
 
+            # --- Reasoning ---
+            if reasoning_content:
+                if not in_reasoning:
+                    if in_content:
+                        yield LLMResponse(event_type=LLMEventType.CONTENT_END)
+                        in_content = False
+                    yield LLMResponse(event_type=LLMEventType.REASONING_START)
+                    in_reasoning = True
+                yield LLMResponse(
+                    event_type=LLMEventType.REASONING_CHUNK,
+                    reasoning_content=reasoning_content,
+                )
+
+            # --- Transition out of reasoning ---
+            if (content or has_tool_delta or finish_reason) and in_reasoning:
+                yield LLMResponse(event_type=LLMEventType.REASONING_END)
+                in_reasoning = False
+
+            # --- Tool call deltas ---
             if delta.tool_calls:
+                if not in_tool_call:
+                    if in_content:
+                        yield LLMResponse(event_type=LLMEventType.CONTENT_END)
+                        in_content = False
+                    yield LLMResponse(event_type=LLMEventType.TOOL_CALL_START)
+                    in_tool_call = True
                 for tc_delta in delta.tool_calls:
                     idx = tc_delta.index
                     if idx not in accumulated_tool_calls:
@@ -174,8 +210,17 @@ class OpenAILLM(BaseLLM):
                         if tc_delta.function.arguments:
                             acc["arguments"] += tc_delta.function.arguments
 
-            finish_reason = choice.finish_reason or ""
+            # --- Content ---
+            if content and not has_tool_delta:
+                if not in_content:
+                    yield LLMResponse(event_type=LLMEventType.CONTENT_START)
+                    in_content = True
+                yield LLMResponse(
+                    event_type=LLMEventType.CONTENT_CHUNK,
+                    content=content,
+                )
 
+            # --- Assemble final tool calls ---
             final_tool_calls: list[ToolCall] | None = None
             if finish_reason and accumulated_tool_calls:
                 final_tool_calls = [
@@ -187,6 +232,7 @@ class OpenAILLM(BaseLLM):
                     for acc in accumulated_tool_calls.values()
                 ]
 
+            # --- Usage ---
             usage = None
             if chunk.usage:
                 usage = Usage(
@@ -195,15 +241,29 @@ class OpenAILLM(BaseLLM):
                     total_tokens=chunk.usage.total_tokens,
                 )
 
-            reasoning_content = getattr(delta, "reasoning_content", None) or None
+            # --- Finish ---
+            if finish_reason:
+                if in_tool_call:
+                    if final_tool_calls:
+                        yield LLMResponse(
+                            event_type=LLMEventType.TOOL_CALL_END,
+                            tool_calls=final_tool_calls,
+                        )
+                    else:
+                        yield LLMResponse(event_type=LLMEventType.TOOL_CALL_END)
+                    in_tool_call = False
 
-            yield LLMResponse(
-                content=content,
-                tool_calls=final_tool_calls,
-                finish_reason=finish_reason,
-                usage=usage,
-                reasoning_content=reasoning_content,
-            )
+                if in_content:
+                    yield LLMResponse(event_type=LLMEventType.CONTENT_END)
+                    in_content = False
+
+                if usage:
+                    yield LLMResponse(event_type=LLMEventType.USAGE, usage=usage)
+
+                yield LLMResponse(
+                    event_type=LLMEventType.MESSAGE_END,
+                    finish_reason=finish_reason,
+                )
 
     async def get_context_window(self) -> int:
         return settings.context_window_tokens

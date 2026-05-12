@@ -23,7 +23,7 @@ from zero_agent.hooks import (
     StreamPipeline,
     TracingMiddleware,
 )
-from zero_agent.llm import BaseLLM, OpenAILLM, LLMResponse, Message, ToolCall, ToolDefinition, Usage
+from zero_agent.llm import BaseLLM, OpenAILLM, LLMEventType, LLMResponse, Message, ToolCall, ToolDefinition, Usage
 from zero_agent.memory import BaseMemory, ConversationMemory
 from zero_agent.runtime import CleanupManager, InterruptToken
 from zero_agent.skill import Skill, SkillLoader, SkillRegistry, SkillTool
@@ -71,6 +71,7 @@ __all__ = [
     # LLM
     "BaseLLM",
     "OpenAILLM",
+    "LLMEventType",
     "LLMResponse",
     "Message",
     "ToolCall",
