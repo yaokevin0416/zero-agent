@@ -11,6 +11,7 @@ from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.context import HookContext
 from zero_agent.hooks.exceptions import AgentInterrupted
 from zero_agent.hooks.manager import HookManager
+from zero_agent.hooks.middleware.accumulate import AgentStreamAccumulator
 from zero_agent.llm.base import BaseLLM
 from zero_agent.llm.types import LLMEventType, LLMResponse, Message, ToolCall, ToolDefinition
 from zero_agent.memory.base import BaseMemory
@@ -78,6 +79,12 @@ class ReActAgent(BaseAgent):
             self.tools.register(SkillTool(skill_registry))
         self.max_iterations = max_iterations if max_iterations is not None else settings.max_iterations
         self._hook_manager = hook_manager or HookManager()
+        self._hook_manager.register_stream(
+            "on_llm_stream",
+            AgentStreamAccumulator(),
+            name="agent_stream_accumulator",
+            priority=0,
+        )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -170,10 +177,6 @@ class ReActAgent(BaseAgent):
         agent_state.messages = await self._build_messages(agent_state.prompt)
 
         for _ in range(self.max_iterations):
-            tool_calls: list[ToolCall] | None = None
-            accumulated_content = ""
-            accumulated_reasoning = ""
-
             ctx = HookContext(
                 run_id=run_id,
                 event_name="on_llm_stream",
@@ -185,14 +188,17 @@ class ReActAgent(BaseAgent):
                 ctx,
                 self.llm.chat_stream(agent_state.messages, tools=self._tool_definitions()),
             ):
-                et = chunk.event_type
-                if et == LLMEventType.CONTENT_CHUNK and chunk.content:
-                    accumulated_content += chunk.content
-                elif et == LLMEventType.REASONING_CHUNK and chunk.reasoning_content:
-                    accumulated_reasoning += chunk.reasoning_content
-                elif et == LLMEventType.TOOL_CALL_END and chunk.tool_calls:
-                    tool_calls = chunk.tool_calls
                 yield chunk
+
+            acc = ctx.state.get("accumulator")
+            if acc is None:
+                logger.warning(
+                    "Accumulator missing from ctx.state — stream pipeline may be misconfigured."
+                )
+                return
+            tool_calls = acc.tool_calls
+            accumulated_content = acc.content
+            accumulated_reasoning = acc.reasoning
 
             if not tool_calls:
                 agent_state.messages.append(

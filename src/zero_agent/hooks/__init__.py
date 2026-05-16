@@ -1,3 +1,4 @@
+from zero_agent.hooks.accumulator import Accumulator
 from zero_agent.hooks.agent_state import AgentState
 from zero_agent.hooks.base import EventHook, HookRegistration, HookType, MiddlewareHook, StreamHook
 from zero_agent.hooks.context import HookContext, HookInput, HookOutput
@@ -18,6 +19,7 @@ from zero_agent.hooks.scopes import match_scope
 from zero_agent.hooks.stream_pipeline import StreamPipeline
 
 __all__ = [
+    "Accumulator",
     "AgentInterrupted",
     "AgentState",
     "CompactionMiddleware",
